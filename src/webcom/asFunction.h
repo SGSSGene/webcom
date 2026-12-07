@@ -6,11 +6,11 @@
 
 namespace webcom {
 
-template <typename R, typename ...Args, typename C>
-auto signature_impl(R (C::*)(Args...)) -> std::function<R(Args...)>;
+template <typename R, typename ...Args, typename C, bool NE>
+auto signature_impl(R (C::*)(Args...) noexcept(NE)) -> std::function<R(Args...)>;
 
-template <typename R, typename ...Args, typename C>
-auto signature_impl(R (C::*)(Args...) const) -> std::function<R(Args...)>;
+template <typename R, typename ...Args, typename C, bool NE>
+auto signature_impl(R (C::*)(Args...) const noexcept(NE)) -> std::function<R(Args...)>;
 
 
 template <typename L, typename ...Args>
@@ -40,17 +40,19 @@ struct signature<L, Args...> : signature<asFunction<L, Args...>> {
     using params_t = typename Base::params_t;
 };
 
-template <typename R, typename ...Args, typename C>
-struct signature<R (C::*)(Args...) const> {
-    using return_t = typename std::decay_t<R>;
-    using params_t = typename std::tuple<std::decay_t<Args>...>;
-};
+template <typename R, typename ...Args, bool NE>
+struct signature<R (*)(Args...) noexcept(NE)> : signature<std::function<R(Args...)>> {};
 
-template <typename R, typename ...Args, typename C>
-struct signature<R (C::*)(Args...)> {
-    using return_t = typename std::decay_t<R>;
-    using params_t = typename std::tuple<std::decay_t<Args>...>;
-};
+// member functions with any cv/ref qualifier and noexcept
+#define WEBCOM_SIGNATURE_MEMBER(QUALIFIER) \
+template <typename R, typename ...Args, typename C, bool NE> \
+struct signature<R (C::*)(Args...) QUALIFIER noexcept(NE)> : signature<std::function<R(Args...)>> {};
+
+WEBCOM_SIGNATURE_MEMBER()
+WEBCOM_SIGNATURE_MEMBER(const)
+WEBCOM_SIGNATURE_MEMBER(&)
+WEBCOM_SIGNATURE_MEMBER(const&)
+#undef WEBCOM_SIGNATURE_MEMBER
 
 
 template <typename L, typename ...Args>

@@ -9,6 +9,7 @@
 #include <fon/json.h>
 #include <fon/std/all.h>
 #include <stdexcept>
+#include <type_traits>
 #include <utility>
 
 #ifdef WEBCOM_USE_REFLECTION
@@ -67,7 +68,8 @@ struct View {
         callBack("__ctor", names);
     }
 
-    void registerMethod(std::string const& _methodName, auto func) {
+    void registerMethod(std::string const& _methodName, auto func)
+        requires (not std::is_member_function_pointer_v<decltype(func)>) {
         callablesFromClient.emplace(_methodName, [this, func](Json::Value _parameters) {
             using Params = typename signature_t<std::decay_t<decltype(func)>>::params_t;
             auto paramsAsTuple = fon::json::deserialize<Params>(_parameters);
@@ -76,13 +78,14 @@ struct View {
             }, paramsAsTuple);
         });
     }
-    template <typename Self, typename ...Args>
-    void registerMethod(this Self& self, std::string const& _methodName, void (Self::*func)(Args...)) {
+    template <typename Self, typename F>
+        requires std::is_member_function_pointer_v<F>
+    void registerMethod(this Self& self, std::string const& _methodName, F func) {
         self.callablesFromClient.try_emplace(_methodName, [&self, func](Json::Value _parameters) {
-            using Params = std::tuple<Args...>;
+            using Params = typename signature_t<F>::params_t;
             auto paramsAsTuple = fon::json::deserialize<Params>(_parameters);
             std::apply([&](auto&&... params) {
-                (self.*func)(std::forward<decltype(params)>(params)...);
+                std::invoke(func, self, std::forward<decltype(params)>(params)...);
             }, paramsAsTuple);
         });
     }

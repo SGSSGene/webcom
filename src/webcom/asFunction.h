@@ -13,7 +13,7 @@ template <typename R, typename ...Args, typename C>
 auto signature_impl(R (C::*)(Args...) const) -> std::function<R(Args...)>;
 
 
-template <typename L, typename R=void, typename ...Args>
+template <typename L, typename ...Args>
 auto as_function_impl() {
     if constexpr (sizeof...(Args) == 0) {
         return &L::operator();
@@ -22,7 +22,7 @@ auto as_function_impl() {
     }
 }
 template <typename L, typename ...Args>
-using asFunction = decltype(signature_impl<Args...>(as_function_impl<L, Args...>()));
+using asFunction = decltype(signature_impl(as_function_impl<L, Args...>()));
 
 template <typename ...Args>
 struct signature;

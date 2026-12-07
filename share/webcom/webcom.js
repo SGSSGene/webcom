@@ -5,7 +5,7 @@ let connectWebcom = function(url, _onClose) {
 
     let onClose = function() {
         for (const [key, value] of Object.entries(rObj.dispatcher)) {
-            if (value.methods.onclose != null) {
+            if (value.methods?.onclose != null) {
                 value.methods.onclose();
             }
         }
@@ -51,8 +51,8 @@ let connectWebcom = function(url, _onClose) {
         onClose();
     }
     rObj.ws.onerror = function(evt) {
+        // 'close' always follows 'error', onClose is called from there
         console.log("some error happend" +evt);
-        onClose();
     }
     let sendRaw = function(msg) {
         if (rObj.isOpen) {

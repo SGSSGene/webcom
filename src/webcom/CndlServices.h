@@ -36,6 +36,8 @@ struct WebSocketHandler : cndl::WebsocketHandler {
         auto g = std::lock_guard{mutex};
         auto view = services.subscribe("services", [&ws](Json::Value node) {
             auto msg = Json::FastWriter{}.write(node);
+            fmt::print("sending: {}\n", msg);
+            std::this_thread::sleep_for(std::chrono::milliseconds{100});
             ws.send(msg);
         });
         cndlUserData.try_emplace(&ws, std::move(view));
@@ -55,6 +57,7 @@ struct WebSocketHandler : cndl::WebsocketHandler {
                 }
                 userData->dispatchSignalFromClient(node);
             } catch (...) {
+                //!TODO should throw a nested exception
                 fmt::print("exception when reading: \"{}\"", message);
                 throw;
             }

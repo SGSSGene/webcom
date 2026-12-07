@@ -49,9 +49,13 @@ int main(int argc, char const* const* argv) {
     auto serviceController = webcom::Controller<webcom::Services&>{services};
 
     auto expectedMessagesToBeSend = std::vector<std::string>{
-R"({"action":"message","params":{"0":{"action":"init","id":0,"params":{"0":[]}}}}
+R"([{"action":"__ctor","params":{"0":["ping","msgFromClient","unsubscribe","subscribe"]}}]
 )",
-R"({"action":"message","params":{"0":{"action":"addMsg","id":0,"params":{"0":"uiae"}}}}
+R"([{"action":"msgToClient","params":{"0":0,"1":[{"action":"init","params":{"0":[]}}]}}]
+)",
+R"([{"action":"msgToClient","params":{"0":0,"1":[{"action":"__ctor","params":{"0":["addText"]}}]}}]
+)",
+R"([{"action":"msgToClient","params":{"0":0,"1":[{"action":"addMsg","params":{"0":"uiae"}}]}}]
 )"};
     auto uv = serviceController.makeView([&](Json::Value node) {
         auto actual = Json::FastWriter{}.write(node);
@@ -77,7 +81,7 @@ R"({"action":"message","params":{"0":{"action":"addMsg","id":0,"params":{"0":"ui
     }
     {
         auto msg = Json::Value{};
-        msg["action"] = "message";
+        msg["action"] = "msgFromClient";
         msg["params"]["0"] = 0;
         auto params = Json::Value{};
         params["action"] = "addText";

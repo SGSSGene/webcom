@@ -14,4 +14,8 @@ if (WEBCOM_USE_REFLECTION)
     target_compile_definitions(webcom INTERFACE WEBCOM_USE_REFLECTION)
 endif()
 
+if (TARGET exampleWebcom)
+    target_compile_definitions(exampleWebcom PRIVATE WEBCOM_EXAMPLE_SHARE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/share")
+endif()
+
 enable_testing()

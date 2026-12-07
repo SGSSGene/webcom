@@ -1,5 +1,7 @@
 // SPDX-FileCopyrightText: 2024 Simon Gene Gottlieb
 // SPDX-License-Identifier: AGPL-3.0-or-later
+#pragma once
+
 #include <algorithm>
 #include <cndl/Route.h>
 #include <filesystem>
@@ -10,6 +12,12 @@
 #include <sstream>
 #include <string>
 #include <webcom/webcom.h>
+
+// location of the html/js files, set by CMake; falls back to running from the build directory
+#ifndef WEBCOM_EXAMPLE_SHARE_DIR
+#define WEBCOM_EXAMPLE_SHARE_DIR "../share"
+#endif
+inline auto const shareDir = std::filesystem::path{WEBCOM_EXAMPLE_SHARE_DIR};
 
 // Serves '_relative' from inside '_base'; anything resolving outside of '_base' or not being a regular file is "not found"
 inline auto serveFile(std::filesystem::path const& _base, std::string_view _relative) -> cndl::OptResponse {
@@ -52,14 +60,14 @@ struct Server {
     cndl::Route<cndl::OptResponse(cndl::Request const&)> defaultRoute;
 
     Server()
-        : defaultRoute{std::regex{R"(/)"}, [this](cndl::Request const&) -> cndl::OptResponse {
-            return serveFile("../share/exampleWebcom", "index.html");
+        : defaultRoute{std::regex{R"(/)"}, [](cndl::Request const&) -> cndl::OptResponse {
+            return serveFile(shareDir / "exampleWebcom", "index.html");
         }, {.methods={"GET"}}}
-        , route1{std::regex{"/webcom/(.*)"}, [this](cndl::Request const&, std::string_view arg) -> cndl::OptResponse {
-            return serveFile("../share/webcom", arg);
+        , route1{std::regex{"/webcom/(.*)"}, [](cndl::Request const&, std::string_view arg) -> cndl::OptResponse {
+            return serveFile(shareDir / "webcom", arg);
         }, Route::Options{.methods={"GET"}}}
-        , route2{std::regex{"/(.*)"}, [this](cndl::Request const&, std::string_view arg) -> cndl::OptResponse {
-            return serveFile("../share/exampleWebcom", arg);
+        , route2{std::regex{"/(.*)"}, [](cndl::Request const&, std::string_view arg) -> cndl::OptResponse {
+            return serveFile(shareDir / "exampleWebcom", arg);
         }, Route::Options{.methods={"GET"}}}
     {
         cndlServer.getDispatcher().addRoute(defaultRoute);

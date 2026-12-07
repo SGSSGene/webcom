@@ -1,8 +1,18 @@
 // SPDX-FileCopyrightText: 2024 Simon Gene Gottlieb
 // SPDX-License-Identifier: AGPL-3.0-or-later
+#include <algorithm>
 #include <webcom/webcom.h>
 
-inline auto serveFile(std::filesystem::path file) -> cndl::OptResponse {
+// Serves '_relative' from inside '_base'; anything resolving outside of '_base' or not being a regular file is "not found"
+inline auto serveFile(std::filesystem::path const& _base, std::string_view _relative) -> cndl::OptResponse {
+    auto ec   = std::error_code{};
+    auto root = std::filesystem::weakly_canonical(_base, ec);
+    auto file = std::filesystem::weakly_canonical(_base / std::filesystem::path{_relative}.relative_path(), ec);
+    if (ec or std::ranges::mismatch(root, file).in1 != root.end() or not std::filesystem::is_regular_file(file, ec)) {
+        std::cout << "not found " << (_base / _relative) << "\n";
+        return std::nullopt;
+    }
+
     auto ifs = std::ifstream(file.string(), std::ios::binary);
     std::stringstream buffer;
     buffer << ifs.rdbuf();
@@ -21,8 +31,6 @@ inline auto serveFile(std::filesystem::path file) -> cndl::OptResponse {
         response.fields.emplace("Content-Type", "text/html; charset=utf-8");
         return response;
     }
-    std::cout << "not found " << file << "\n";
-    return std::nullopt;
 };
 
 struct Server {
@@ -37,13 +45,13 @@ struct Server {
 
     Server()
         : defaultRoute{std::regex{R"(/)"}, [this](cndl::Request const&) -> cndl::OptResponse {
-            return serveFile("../share/exampleWebcom/index.html");
+            return serveFile("../share/exampleWebcom", "index.html");
         }, {.methods={"GET"}}}
         , route1{std::regex{"/webcom/(.*)"}, [this](cndl::Request const&, std::string_view arg) -> cndl::OptResponse {
-            return serveFile(std::filesystem::path{"../share/webcom"} / std::string{arg});
+            return serveFile("../share/webcom", arg);
         }, Route::Options{.methods={"GET"}}}
         , route2{std::regex{"/(.*)"}, [this](cndl::Request const&, std::string_view arg) -> cndl::OptResponse {
-            return serveFile(std::filesystem::path{"../share/exampleWebcom"} / std::string{arg});
+            return serveFile("../share/exampleWebcom", arg);
         }, Route::Options{.methods={"GET"}}}
     {
         cndlServer.getDispatcher().addRoute(defaultRoute);

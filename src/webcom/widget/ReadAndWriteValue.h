@@ -8,7 +8,7 @@
 
 namespace webcom::widget {
 
-// A value that can only be read by the front end
+// A value that can be read and written by the front end
 template <typename T>
 struct ReadAndWriteValue : channel::value_mutex<T> {
     struct View : webcom::View {
@@ -31,7 +31,7 @@ struct ReadAndWriteValue : channel::value_mutex<T> {
         void setValue(T t) {
             auto [g, value] = *entity;
             *value = std::move(t);
-            // call 'init' of this client only
+            // call 'setValue' of all clients
             callAll("setValue", *value);
         }
     };

@@ -48,6 +48,7 @@ let connectWebcom = function(url, _onClose) {
     }
     rObj.ws.onclose = function(evt) {
         rObj.isOpen = false;
+        clearInterval(rObj.pingInterval);
         onClose();
     }
     rObj.ws.onerror = function(evt) {
@@ -113,7 +114,7 @@ let connectWebcom = function(url, _onClose) {
 
     rObj.methods = {
         __ctor: function() {
-            let interval = setInterval(function() {
+            rObj.pingInterval = setInterval(function() {
                 rObj.call.ping()
             }, 10000)
             if (rObj.onCTor){

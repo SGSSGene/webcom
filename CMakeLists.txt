@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: CC0-1.0
 cmake_minimum_required (VERSION 3.31)
 
-project(webcom LANGUAGES CXX C
+project(webcom LANGUAGES CXX
                DESCRIPTION "webcom -- helper classes to easily build mvc c++ <-> html/js systems")
 
 include(cmake/CPM.cmake)

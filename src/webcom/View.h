@@ -13,6 +13,7 @@
 #include <utility>
 
 #ifdef WEBCOM_USE_REFLECTION
+#include <algorithm>
 #include <meta>
 #include <print>
 #endif
@@ -93,9 +94,18 @@ struct View {
     template <typename T>
     void registerAllMethods(this T&& self) {
         using S = std::decay_t<T>;
-        template for (constexpr auto x : define_static_array(std::meta::members_of(^^S, std::meta::access_context::current()))) {
-            if constexpr (is_nonstatic_data_member(x)) {
-            } else if constexpr (is_function(x) && !is_defaulted(x) && !is_constructor(x)) {
+        // only plain named non-static member functions are callable by the client
+        static constexpr auto exposable = [](std::meta::info m) consteval {
+            return is_function(m) && has_identifier(m) && !is_static_member(m) && !is_special_member_function(m)
+                && !is_operator_function(m) && !is_conversion_function(m) && !is_deleted(m);
+        };
+        static constexpr auto members = define_static_array(std::meta::members_of(^^S, std::meta::access_context::current()));
+        template for (constexpr auto x : members) {
+            if constexpr (exposable(x)) {
+                constexpr auto sameName = std::ranges::count_if(members, [](std::meta::info m) consteval {
+                    return exposable(m) && identifier_of(m) == identifier_of(x);
+                });
+                static_assert(sameName == 1, "registerAllMethods: overloaded methods can not be exposed to the client");
                 self.registerMethod(std::format("{}", identifier_of(x)), &[: x :]);
             }
         }

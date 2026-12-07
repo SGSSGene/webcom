@@ -19,7 +19,7 @@ function initChat(adapter) {
     };
     obj.onAddMessage = function(msg) {
         let tag = document.createElement("div");
-        tag.innerHTML = msg;
+        tag.textContent = msg;
         msgsTag.appendChild(tag);
     }
 
@@ -46,10 +46,10 @@ function connectReadValue(adapter) {
     // methods that are called by the server
     adapter.methods = {
         init: function(value) {
-            tag.innerHTML = value;
+            tag.textContent = value;
         },
         setValue: function(value) {
-            tag.innerHTML = value;
+            tag.textContent = value;
         }
     };
 }
@@ -69,10 +69,10 @@ function connectReadAndWriteValue(adapter) {
     // methods that are called by the server
     adapter.methods = {
         init: function(value) {
-            tagText.innerHTML = value;
+            tagText.textContent = value;
         },
         setValue: function(value) {
-            tagText.innerHTML = value;
+            tagText.textContent = value;
         }
     };
 }

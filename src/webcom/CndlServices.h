@@ -49,15 +49,15 @@ struct WebSocketHandler : cndl::WebsocketHandler {
             auto const& message = std::get<std::string_view>(msg);
             try {
                 Json::Value node;
-                Json::Reader{}.parse(std::string{message}, node);
-                if (not node.isObject()) {
+                if (not Json::Reader{}.parse(std::string{message}, node) or not node.isObject()) {
                     throw std::runtime_error("invalid message");
                 }
                 userData->dispatchSignalFromClient(node);
+            } catch (std::exception const& e) {
+                // a faulty client message must not take down the server, drop it
+                fmt::print("exception when reading: \"{}\": {}\n", message, e.what());
             } catch (...) {
-                //!TODO should throw a nested exception
-                fmt::print("exception when reading: \"{}\"", message);
-                throw;
+                fmt::print("exception when reading: \"{}\"\n", message);
             }
         }
     }

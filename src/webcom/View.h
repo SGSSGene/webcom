@@ -8,6 +8,8 @@
 #include <channel/channel.h>
 #include <fon/json.h>
 #include <fon/std/all.h>
+#include <stdexcept>
+#include <utility>
 
 #ifdef WEBCOM_USE_REFLECTION
 #include <meta>
@@ -28,11 +30,20 @@ struct View {
     };
     thread_local static inline CTor gCTor;
 
+    // Takes the list of active views out of gCTor, it is only set by Controller::makeView
+    static auto takeActiveViews() -> channel::value_mutex<ViewList>& {
+        auto ptr = std::exchange(gCTor.activeViews, nullptr);
+        if (ptr == nullptr) {
+            throw std::logic_error{"webcom::View must be created via Controller::makeView"};
+        }
+        return *ptr;
+    }
+
     // function to send data to client
-    SendData sendData{std::move(gCTor.sendData)};
+    SendData sendData{std::exchange(gCTor.sendData, {})};
 
     // list of views to controller/model
-    channel::value_mutex<ViewList>& activeViews{*gCTor.activeViews};
+    channel::value_mutex<ViewList>& activeViews{takeActiveViews()};
 
     using Callable = std::function<void(Json::Value)>;
     std::unordered_map<std::string, Callable> callablesFromClient;

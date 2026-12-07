@@ -58,8 +58,8 @@ struct View {
         activeViews->erase(this);
     }
 
-    auto operator=(View const&) -> View = delete;
-    auto operator=(View&&) -> View = delete;
+    auto operator=(View const&) -> View& = delete;
+    auto operator=(View&&) -> View& = delete;
 
     void init() const {
         auto names = std::vector<std::string_view>{};

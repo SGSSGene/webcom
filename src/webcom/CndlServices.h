@@ -44,7 +44,12 @@ struct WebSocketHandler : cndl::WebsocketHandler {
 
     void onMessage([[maybe_unused]] Websocket& ws, [[maybe_unused]] AnyMessage msg) override {
         auto g = std::lock_guard{mutex};
-        auto& userData = cndlUserData[&ws];
+        auto iter = cndlUserData.find(&ws);
+        if (iter == cndlUserData.end()) {
+            // no view for this socket (onOpen failed or connection already closed)
+            return;
+        }
+        auto& userData = iter->second;
         if (std::holds_alternative<std::string_view>(msg)) {
             auto const& message = std::get<std::string_view>(msg);
             try {

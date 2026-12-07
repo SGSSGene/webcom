@@ -1,6 +1,14 @@
 // SPDX-FileCopyrightText: 2024 Simon Gene Gottlieb
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include <algorithm>
+#include <cndl/Route.h>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <simplyfile/Epoll.h>
+#include <simplyfile/socket/Host.h>
+#include <sstream>
+#include <string>
 #include <webcom/webcom.h>
 
 // Serves '_relative' from inside '_base'; anything resolving outside of '_base' or not being a regular file is "not found"

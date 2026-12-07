@@ -3,6 +3,8 @@
 #pragma once
 
 #include <functional>
+#include <tuple>
+#include <type_traits>
 
 namespace webcom {
 

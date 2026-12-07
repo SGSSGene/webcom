@@ -45,7 +45,6 @@
       "name": "exampleWebcom",
       "type": "executable",
       "dependencies": [
-        "Catch2::Catch2WithMain",
         "webcom::webcom"
       ]
     },
@@ -54,7 +53,6 @@
       "name": "exampleWebcom2",
       "type": "executable",
       "dependencies": [
-        "Catch2::Catch2WithMain",
         "webcom::webcom"
       ]
     }

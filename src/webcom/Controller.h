@@ -70,7 +70,6 @@ public:
             }
         }
         static_cast<View*>(view.get())->init();
-        activeViews->insert(view.get());
 
         return view;
     }

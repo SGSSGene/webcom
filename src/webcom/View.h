@@ -56,7 +56,10 @@ struct View {
     using Callable = std::function<void(Json::Value)>;
     std::unordered_map<std::string, Callable> callablesFromClient;
 
-    View() = default;
+    // register right away, so the derived view's snapshot of the model can not miss updates
+    View() {
+        activeViews->insert(this);
+    }
     View(View const&) = delete;
     View(View&&) = delete;
 

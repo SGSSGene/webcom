@@ -93,6 +93,7 @@ let connectWebcom = function(url, _onClose) {
         };
         adapter.id = rObj.id++;
         adapter.unsubscribe = function() {
+            delete rObj.dispatcher[adapter.id];
             rObj.call.unsubscribe(adapter.id);
         };
         rObj.dispatcher[adapter.id] = adapter;

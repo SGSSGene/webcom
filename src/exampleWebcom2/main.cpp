@@ -47,7 +47,7 @@ struct Chat : channel::value_mutex<std::vector<std::string>> {
     };
 };
 
-int main(int argc, char const* const* argv) {
+int main() {
     auto services = webcom::Services{};
 
     webcom::Controller<Chat> chat;

@@ -4,7 +4,7 @@ let connectWebcom = function(url, _onClose) {
     let rObj = {};
 
     let onClose = function() {
-        for (const [key, value] of Object.entries(rObj.dispatcher)) {
+        for (const value of Object.values(rObj.dispatcher)) {
             if (value.methods?.onclose != null) {
                 value.methods.onclose();
             }
@@ -19,7 +19,6 @@ let connectWebcom = function(url, _onClose) {
     rObj.dispatcher = {};
     rObj.ws.binaryType = 'arraybuffer';
     rObj.isOpen = false;
-    rObj.receiveCB = [];
     rObj.ws.onopen = function(evt) {
         rObj.isOpen = true;
     }

@@ -82,13 +82,21 @@ struct WebSocketHandler : cndl::WebsocketHandler {
 
 
 struct CndlServices : Services {
+    cndl::Dispatcher& dispatcher;
     WebSocketHandler handler{*this};
     cndl::WSRoute<WebSocketHandler> wsroute;
 
+    // _cndlServer must outlive this object
     CndlServices(cndl::Server& _cndlServer, std::string const& _resource)
-        : wsroute   {std::regex{_resource}, handler}
+        : dispatcher{_cndlServer.getDispatcher()}
+        , wsroute   {std::regex{_resource}, handler}
     {
-        _cndlServer.getDispatcher().addRoute(wsroute);
+        dispatcher.addRoute(wsroute);
+    }
+
+    ~CndlServices() {
+        // cndl::WSRoute does not deregister itself
+        dispatcher.removeRoute(wsroute);
     }
 };
 

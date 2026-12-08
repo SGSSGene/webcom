@@ -79,7 +79,7 @@ let connectWebcom = function(url, _onClose) {
         }
     };
     rObj.subscribe = function(serviceName) {
-        let adapter = {};
+        let adapter = {methods: {}};
         adapter.__ctor = function(methodNames) {
             register__ctor(adapter, methodNames, function(n, params) {
                 sendRaw({

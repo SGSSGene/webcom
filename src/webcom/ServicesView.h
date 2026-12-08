@@ -78,7 +78,7 @@ inline void Services::removeController(std::string_view _key) {
     ControllerBase* controller{};
     {
         auto [guard, list] = *controllerList;
-        auto iter = list->find(std::string{_key});
+        auto iter = list->find(_key);
         if (iter == list->end()) {
             return;
         }

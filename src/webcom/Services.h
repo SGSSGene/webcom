@@ -8,7 +8,10 @@
 #include <channel/value_mutex.h>
 #include <fmt/format.h>
 #include <mutex>
+#include <functional>
 #include <stdexcept>
+#include <string>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -32,7 +35,14 @@ private:
     Controller<Services&> controller{*this};
 
     // list of control objects and a function to create a new view onto them
-    channel::value_mutex<std::unordered_map<std::string, ControllerBase*>> controllerList;
+    // transparent hash, allows lookups by std::string_view without creating a std::string
+    struct StringHash {
+        using is_transparent = void;
+        auto operator()(std::string_view _key) const -> size_t {
+            return std::hash<std::string_view>{}(_key);
+        }
+    };
+    channel::value_mutex<std::unordered_map<std::string, ControllerBase*, StringHash, std::equal_to<>>> controllerList;
 
 public:
     // Removes the controller and closes all subscriptions onto it,
@@ -55,7 +65,7 @@ public:
     auto findController(std::string_view _serviceName) -> ControllerBase& {
         auto [guard, list] = *controllerList;
 
-        auto iter = list->find(std::string{_serviceName}); //!TODO how to make it work with std::string_view
+        auto iter = list->find(_serviceName);
         if (iter == list->end()) {
             throw std::runtime_error(fmt::format("unknown service \"{}\"", _serviceName));
         }

@@ -82,7 +82,7 @@ struct View {
 
     void registerMethod(std::string const& _methodName, auto func)
         requires (not std::is_member_function_pointer_v<decltype(func)>) {
-        auto [iter, inserted] = callablesFromClient.try_emplace(_methodName, [this, func](Json::Value _parameters) {
+        auto [iter, inserted] = callablesFromClient.try_emplace(_methodName, [func](Json::Value _parameters) {
             using Params = typename signature_t<std::decay_t<decltype(func)>>::params_t;
             auto paramsAsTuple = detail::deserializeParams<Params>(_parameters);
             std::apply([&](auto&&... params) {

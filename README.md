@@ -86,7 +86,9 @@ cndlServices.removeController("chat");    // closes all subscriptions onto "chat
 ### Lifetime
 
 Views must not outlive their controller. `removeController(name)` closes every subscription onto that controller;
-after it returned the controller may be destroyed. `CndlServices` must not outlive its `cndl::Server`.
+after it returned the controller may be destroyed. Called from a method of one of that controller's own views (e.g. a
+"close this room" command), it would destroy the running view: it throws `std::logic_error` instead and changes
+nothing. Removing *other* controllers from within a view is fine. `CndlServices` must not outlive its `cndl::Server`.
 
 ### Origin check
 

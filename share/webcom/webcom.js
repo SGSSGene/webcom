@@ -55,6 +55,11 @@ let connectWebcom = function(url, _onClose) {
         console.log("some error happend" +evt);
     }
     let sendRaw = function(msg) {
+        // a closed connection never opens again, queuing the message would lose it silently
+        if (rObj.ws.readyState === WebSocket.CLOSING || rObj.ws.readyState === WebSocket.CLOSED) {
+            let action = msg.params?.["1"]?.action ?? msg.action; // the adapter's call inside msgFromClient
+            throw new Error("webcom: connection is closed, can not call '" + action + "'");
+        }
         if (rObj.isOpen) {
             rObj.ws.send(JSON.stringify(msg));
         } else {
@@ -115,7 +120,9 @@ let connectWebcom = function(url, _onClose) {
     rObj.methods = {
         __ctor: function() {
             rObj.pingInterval = setInterval(function() {
-                rObj.call.ping()
+                if (rObj.ws.readyState === WebSocket.OPEN) {
+                    rObj.call.ping()
+                }
             }, 10000)
             if (rObj.onCTor){
                 rObj.onCTor();

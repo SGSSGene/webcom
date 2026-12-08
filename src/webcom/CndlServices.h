@@ -11,13 +11,17 @@
 #include <fmt/format.h>
 #include <json/reader.h>
 #include <json/writer.h>
+#include <algorithm>
+#include <cctype>
 #include <memory>
 #include <mutex>
 #include <regex>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <variant>
+#include <vector>
 
 namespace webcom {
 namespace details {
@@ -32,9 +36,38 @@ struct WebSocketHandler : cndl::WebsocketHandler {
     Services& services;
     std::mutex mutex;
 
+    // origins (e.g. "https://example.com") that may connect besides same-origin pages
+    std::vector<std::string> allowedOrigins;
+
     WebSocketHandler(Services& _services)
         : services {_services}
     {}
+
+    // Rejects websocket upgrades from foreign web pages (cross-site websocket hijacking).
+    // Browsers always send 'Origin'; a request without it comes from a non-browser client.
+    bool canOpen(Request const& request) {
+        auto const& fields = request.header.fields;
+        auto origin = fields.find("origin");
+        if (origin == fields.end()) {
+            return true;
+        }
+        if (std::ranges::find(allowedOrigins, origin->second) != allowedOrigins.end()) {
+            return true;
+        }
+        auto host = fields.find("host");
+        if (host == fields.end()) {
+            return false;
+        }
+        auto originHost = std::string_view{origin->second};
+        for (auto scheme : {"http://", "https://"}) {
+            if (originHost.starts_with(scheme)) {
+                originHost.remove_prefix(std::string_view{scheme}.size());
+                auto lower = [](unsigned char c) { return std::tolower(c); };
+                return std::ranges::equal(originHost, host->second, {}, lower, lower);
+            }
+        }
+        return false;
+    }
 
     void onOpen([[maybe_unused]] Request const& request, Websocket& ws) {
         auto g = std::lock_guard{mutex};

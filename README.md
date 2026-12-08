@@ -1,0 +1,142 @@
+<!--
+    SPDX-FileCopyrightText: 2026 Simon Gene Gottlieb
+    SPDX-License-Identifier: CC0-1.0
+-->
+
+# webcom
+
+Helper classes to build model–view–controller applications with a C++ backend and an HTML/JavaScript frontend.
+The server keeps the model; every browser connection gets its own *view* onto it. Views and browsers call each
+other's methods by name over a websocket (served by [cndl](https://github.com/SGSSGene/cndl)).
+
+## Building
+
+Requires CMake ≥ 3.31 and a C++26 compiler. Dependencies are fetched with CPM (see `cpmpack.json`).
+
+```sh
+cmake -S . -B build
+cmake --build build
+ctest --test-dir build
+```
+
+| Option                  | Default            | Meaning                                                               |
+|-------------------------|--------------------|-----------------------------------------------------------------------|
+| `WEBCOM_BUILD_TEST`     | top level project  | build the tests (`testWebcom`)                                        |
+| `WEBCOM_BUILD_DEMO`     | top level project  | build the examples `exampleWebcom` and `exampleWebcom2`               |
+| `WEBCOM_USE_REFLECTION` | `OFF`              | use C++26 reflection (`-freflection`), enables `registerAllMethods()` |
+
+The tests are additionally built in the other reflection mode (`testWebcomReflection` /
+`testWebcomNoReflection`) when possible. `exampleWebcom` serves a demo page at `http://127.0.0.1:8080/`.
+
+## Server side
+
+A model is any type with a nested `View`, derived from `webcom::View`, that takes the model in its constructor:
+
+```cpp
+#include <webcom/webcom.h>
+
+struct Chat : channel::value_mutex<std::vector<std::string>> {
+    struct View : webcom::View {
+        Chat& chat;
+
+        View(Chat& _chat) : chat{_chat} {
+            registerMethod("addText", &View::addText); // callable by the browser
+            auto [g, list] = *chat;
+            callBack("init", *list);                    // only this browser
+        }
+
+        void addText(std::string str) {
+            chat->push_back(str);
+            callAll("addMsg", str);                     // all browsers
+        }
+    };
+};
+```
+
+- Methods callable by the browser are registered with `registerMethod(name, &View::method)` (member functions,
+  lambdas and other callables), via a `static constexpr void reflect(auto& visitor)` that calls
+  `visitor(name, &View::method)`, or, with `WEBCOM_USE_REFLECTION`, all plain member functions at once with
+  `registerAllMethods()`.
+- Browser methods are called with `callBack` (this connection), `callAll` (all connections), `callOthers` (all but
+  this one) or several at once with `bulkCall().add(...).add(...).sendAll()`.
+- Parameters are converted with [fon](https://github.com/SGSSGene/flattensObjectsNeatly). Calls with the wrong
+  number of parameters or wrong scalar types (`bool`, integers, floating point, `std::string`) are rejected.
+
+A `webcom::Controller<Model>` owns the model and creates the views; `CndlServices` publishes controllers under a name
+on a websocket route:
+
+```cpp
+auto epoll        = simplyfile::Epoll{};
+auto server       = cndl::Server{epoll};
+auto cndlServices = webcom::CndlServices{server, "/ws"};
+
+auto chat = webcom::Controller<Chat>{};
+cndlServices.registerController("chat", chat);
+
+chat->addText("hello from the server");   // a view without a browser, for calls from the server side
+
+// server.listen(...) and run epoll.work() in a loop, see src/exampleWebcom
+
+cndlServices.removeController("chat");    // closes all subscriptions onto "chat"
+```
+
+`Controller<Model&>` uses a model that lives elsewhere. Ready-made models are in `webcom/widget/all.h`:
+`ReadValue<T>` (set by the server, shown by the browser) and `ReadAndWriteValue<T>` (set by both).
+
+### Lifetime
+
+Views must not outlive their controller. `removeController(name)` closes every subscription onto that controller;
+after it returned the controller may be destroyed. `CndlServices` must not outlive its `cndl::Server`.
+
+### Origin check
+
+Websocket upgrades from foreign web pages are rejected (cross-site websocket hijacking): a browser request is
+accepted if its `Origin` matches the `Host` the page was served from, or if it is listed in
+`cndlServices.handler.allowedOrigins` (e.g. `"https://example.com"`). Requests without `Origin` (non-browser clients)
+are accepted.
+
+## Browser side
+
+```html
+<script src="webcom/webcom.js"></script>
+```
+
+```js
+let webcom = connectWebcom("ws://" + window.location.host + "/ws", onClose);
+webcom.onCTor = () => {                      // connection is ready
+    let chat = webcom.subscribe("chat");
+    chat.methods = {                         // called by the server
+        __ctor: () => { chat.call.addText("hello"); },  // chat.call is ready
+        init:   (list) => { ... },
+        addMsg: (msg) => { ... },
+        onclose: () => { ... },              // connection closed
+    };
+    // later: chat.unsubscribe(); webcom.close();
+};
+```
+
+`adapter.call.<name>(...)` exists for every method the view registered, once the view's `__ctor` arrived.
+
+## Protocol
+
+All messages are JSON. Parameters are objects with the keys `"0"`, `"1"`, …
+
+- Browser → server: one call, `{"action": "<name>", "params": {"0": ..., ...}}`.
+- Server → browser: an array of calls, `[{"action": "<name>", "params": {...}}, ...]`.
+
+Every connection is a view onto the built-in `services` controller, which provides:
+
+| Call (browser → server)               | Meaning                                                         |
+|---------------------------------------|-----------------------------------------------------------------|
+| `subscribe(id, serviceName)`          | open a view onto a registered controller under a client chosen `id` |
+| `unsubscribe(id)`                     | close it                                                        |
+| `msgFromClient(id, call)`             | forward `call` (`{"action", "params"}`) to the view `id`        |
+| `ping()`                              | answered with `pong()`                                          |
+
+The server forwards everything a subscribed view sends as `msgToClient(id, [calls...])`. Every new view first sends
+the calls of its constructor (e.g. `init`) and then `__ctor(names)`, the sorted list of methods it accepts.
+
+## License
+
+The library (`src/webcom`, `share/webcom`) is licensed under AGPL-3.0-or-later, the examples, tests and build files
+under CC0-1.0; see `LICENSES/` and the SPDX headers of the files.

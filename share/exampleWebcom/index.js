@@ -58,10 +58,21 @@ function connectReadAndWriteValue(adapter) {
     let tagText  = document.getElementById("widget/readAndWriteValue/Text");
     let tagInput  = document.getElementById("widget/readAndWriteValue/Input");
 
+    tagInput.oninput = function() {
+        tagInput.setCustomValidity("");
+    };
     tagInput.onkeyup =  function(event) {
         if (event.keyCode === 13) {
             event.preventDefault();
-            adapter.call.setValue(parseInt(tagInput.value));
+            // the server expects a non-negative whole number (size_t), anything else would be rejected
+            let text  = tagInput.value.trim();
+            let value = Number(text);
+            if (!/^\d+$/.test(text) || !Number.isSafeInteger(value)) {
+                tagInput.setCustomValidity("please enter a non-negative whole number");
+                tagInput.reportValidity();
+                return;
+            }
+            adapter.call.setValue(value);
             tagInput.value = "";
         }
     };

@@ -70,12 +70,12 @@
     },
     {
       "name": "channel",
-      "version": "0.3.0",
+      "version": "0.4.0",
       "github_repository": "SGSSGene/channel"
     },
     {
       "name": "fmt",
-      "version": "12.1.0",
+      "version": "12.2.1",
       "github_repository": "fmtlib/fmt",
       "git_tag": "{VERSION}",
       "options": [
@@ -85,7 +85,7 @@
     {
       "if": "WEBCOM_BUILD_TEST",
       "name": "Catch2",
-      "version": "3.14.0",
+      "version": "3.16.1",
       "github_repository": "catchorg/Catch2"
     }
   ]

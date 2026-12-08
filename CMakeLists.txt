@@ -6,7 +6,7 @@ project(webcom LANGUAGES CXX
                DESCRIPTION "webcom -- helper classes to easily build mvc c++ <-> html/js systems")
 
 include(cmake/CPM.cmake)
-CPMAddPackage("gh:SGSSGene/cpmpack@1.1.2")
+CPMAddPackage("gh:SGSSGene/cpmpack@1.1.4")
 loadCPMPack("${CMAKE_CURRENT_SOURCE_DIR}/cpmpack.json")
 
 if (WEBCOM_USE_REFLECTION)

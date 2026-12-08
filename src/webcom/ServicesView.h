@@ -7,6 +7,8 @@
 
 #include <fon/json.h>
 #include <memory>
+#include <stdexcept>
+#include <string>
 #include <unordered_map>
 
 namespace webcom {
@@ -28,7 +30,10 @@ struct ServicesView : View {
     }
 
     void subscribe(size_t _id, std::string _serviceName) {
-        views.try_emplace(_id, services.subscribe(std::move(_serviceName), [this, _id](Json::Value _node) {
+        if (views.contains(_id)) {
+            throw std::runtime_error{"subscription id " + std::to_string(_id) + " is already in use"};
+        }
+        views.emplace(_id, services.subscribe(std::move(_serviceName), [this, _id](Json::Value _node) {
             callBack("msgToClient", _id, _node);
         }));
     }

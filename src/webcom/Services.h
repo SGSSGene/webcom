@@ -8,6 +8,7 @@
 #include <cassert>
 #include <channel/value_mutex.h>
 #include <fmt/format.h>
+#include <stdexcept>
 #include <unordered_map>
 
 namespace webcom {
@@ -35,7 +36,9 @@ public:
     template <typename T, typename TView>
     void registerController(std::string_view _key, webcom::Controller<T, TView>& controller) {
         auto [guard, list] = *controllerList;
-        list->try_emplace(std::string{_key}, &controller);
+        if (not list->try_emplace(std::string{_key}, &controller).second) {
+            throw std::logic_error{fmt::format("controller \"{}\" registered twice", _key)};
+        }
     }
 
     Services() {

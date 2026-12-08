@@ -80,24 +80,30 @@ struct View {
 
     void registerMethod(std::string const& _methodName, auto func)
         requires (not std::is_member_function_pointer_v<decltype(func)>) {
-        callablesFromClient.emplace(_methodName, [this, func](Json::Value _parameters) {
+        auto [iter, inserted] = callablesFromClient.try_emplace(_methodName, [this, func](Json::Value _parameters) {
             using Params = typename signature_t<std::decay_t<decltype(func)>>::params_t;
             auto paramsAsTuple = fon::json::deserialize<Params>(_parameters);
             std::apply([&](auto&&... params) {
                 func(std::forward<decltype(params)>(params)...);
             }, paramsAsTuple);
         });
+        if (not inserted) {
+            throw std::logic_error{"method \"" + _methodName + "\" registered twice"};
+        }
     }
     template <typename Self, typename F>
         requires std::is_member_function_pointer_v<F>
     void registerMethod(this Self& self, std::string const& _methodName, F func) {
-        self.callablesFromClient.try_emplace(_methodName, [&self, func](Json::Value _parameters) {
+        auto [iter, inserted] = self.callablesFromClient.try_emplace(_methodName, [&self, func](Json::Value _parameters) {
             using Params = typename signature_t<F>::params_t;
             auto paramsAsTuple = fon::json::deserialize<Params>(_parameters);
             std::apply([&](auto&&... params) {
                 std::invoke(func, self, std::forward<decltype(params)>(params)...);
             }, paramsAsTuple);
         });
+        if (not inserted) {
+            throw std::logic_error{"method \"" + _methodName + "\" registered twice"};
+        }
     }
     #ifdef WEBCOM_USE_REFLECTION
     template <typename T>

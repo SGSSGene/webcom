@@ -6,9 +6,6 @@ on:
   push:
   pull_request:
 
-env:
-  CPM_SOURCE_CACHE: ${{ github.workspace }}/.cpm-cache
-
 jobs:
   build:
     name: build & test (reflection ${{ matrix.reflection }})
@@ -23,6 +20,9 @@ jobs:
       - name: Install toolchain
         run: pacman -Syu --noconfirm --needed gcc cmake make git
       - uses: actions/checkout@v4
+      # ${{ github.workspace }} is the host path in container jobs, $GITHUB_WORKSPACE the one inside the container
+      - name: Set CPM cache directory
+        run: echo "CPM_SOURCE_CACHE=$GITHUB_WORKSPACE/.cpm-cache" >> "$GITHUB_ENV"
       - uses: actions/cache@v4
         with:
           path: .cpm-cache
@@ -48,6 +48,9 @@ jobs:
       - name: Install toolchain
         run: pacman -Syu --noconfirm --needed gcc cmake make git
       - uses: actions/checkout@v4
+      # ${{ github.workspace }} is the host path in container jobs, $GITHUB_WORKSPACE the one inside the container
+      - name: Set CPM cache directory
+        run: echo "CPM_SOURCE_CACHE=$GITHUB_WORKSPACE/.cpm-cache" >> "$GITHUB_ENV"
       - uses: actions/cache@v4
         with:
           path: .cpm-cache

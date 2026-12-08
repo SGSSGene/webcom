@@ -97,6 +97,12 @@ accepted if its `Origin` matches the `Host` the page was served from, or if it i
 `cndlServices.handler.allowedOrigins` (e.g. `"https://example.com"`). Requests without `Origin` (non-browser clients)
 are accepted.
 
+### Dead connections
+
+Every connection is pinged (websocket ping) every `cndlServices.handler.pingInterval` (default 10 s). A connection
+that does not answer within `cndlServices.handler.pingTimeout` (default 5 s, capped to half the interval) is closed
+and its views are destroyed. Browsers answer pings automatically. A `pingInterval` of `0` disables this.
+
 ## Browser side
 
 ```html
@@ -117,7 +123,10 @@ webcom.onCTor = () => {                      // connection is ready
 };
 ```
 
-`adapter.call.<name>(...)` exists for every method the view registered, once the view's `__ctor` arrived.
+`adapter.call.<name>(...)` exists for every method the view registered, once the view's `__ctor` arrived. Calls
+made before the websocket is open are sent once it opens. Once the connection is closing or closed, every
+`adapter.call.<name>(...)` throws an `Error`; `methods.onclose` of each adapter and the `onClose` callback passed to
+`connectWebcom` tell when that happens.
 
 ## Protocol
 

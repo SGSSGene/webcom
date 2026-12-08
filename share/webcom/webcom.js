@@ -34,7 +34,7 @@ let connectWebcom = function(url, _onClose) {
         } else if (action in _adapter.methods) {
             _adapter.methods[action](...params);
         } else {
-            console.log("illegal method: " + action);
+            console.warn("webcom: server called unknown method '" + action + "'");
         }
     };
 
@@ -52,7 +52,7 @@ let connectWebcom = function(url, _onClose) {
     }
     rObj.ws.onerror = function(evt) {
         // 'close' always follows 'error', onClose is called from there
-        console.log("some error happend" +evt);
+        console.error("webcom: websocket error", evt);
     }
     let sendRaw = function(msg) {
         // a closed connection never opens again, queuing the message would lose it silently
@@ -135,11 +135,11 @@ let connectWebcom = function(url, _onClose) {
                     dispatch(e, adapter);
                 }
             } else {
-                console.log("unknown dispatcher");
+                console.warn("webcom: message for unknown subscription " + id);
             }
         },
         pong: function() {
-            console.log("pong");
+            // answer to the keep-alive ping, nothing to do
         }
     };
     return rObj;

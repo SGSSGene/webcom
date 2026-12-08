@@ -54,10 +54,9 @@ struct Server {
     cndl::Server cndlServer{epoll};
 
     using Route = cndl::Route<cndl::OptResponse(cndl::Request const&, std::string_view)>;
+    cndl::Route<cndl::OptResponse(cndl::Request const&)> defaultRoute;
     Route route1;
     Route route2;
-
-    cndl::Route<cndl::OptResponse(cndl::Request const&)> defaultRoute;
 
     Server()
         : defaultRoute{std::regex{R"(/)"}, [](cndl::Request const&) -> cndl::OptResponse {

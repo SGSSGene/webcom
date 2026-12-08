@@ -39,7 +39,7 @@ struct Chat : channel::value_mutex<std::vector<std::string>> {
     };
 };
 
-int main(int argc, char const* const* argv) {
+int main() {
     Server server;
 
     // Some magic container providing the web server
@@ -53,10 +53,11 @@ int main(int argc, char const* const* argv) {
     cndlServices.registerController("readValue", readValueController);
     cndlServices.registerController("readAndWriteValue", readAndWriteValueController);
 
-    auto t = std::thread{[&]() {
+    // std::jthread stops and joins on destruction (before the controllers it uses are gone)
+    auto t = std::jthread{[&](std::stop_token stop) {
         size_t x = {0};
 
-        while(true) {
+        while (not stop.stop_requested()) {
             std::this_thread::sleep_for(std::chrono::milliseconds{100});
             readValueController->setValue(++x);
         }

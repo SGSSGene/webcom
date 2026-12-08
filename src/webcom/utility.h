@@ -5,8 +5,10 @@
 #include "asFunction.h"
 
 #include <fon/json.h>
+#include <stdexcept>
 #include <string>
 #include <tuple>
+#include <type_traits>
 #include <utility>
 
 namespace webcom::detail {
@@ -22,10 +24,46 @@ auto convertToMessage(std::string_view _methodName, Args&&... _args) -> Json::Va
     return node;
 }
 
+// Checks that a top level parameter has the expected json type (fon would silently convert scalars)
+template <typename T>
+bool hasMatchingJsonType(Json::Value const& _value) {
+    if constexpr (std::is_same_v<T, bool>) {
+        return _value.isBool();
+    } else if constexpr (std::is_integral_v<T>) {
+        return _value.isIntegral();
+    } else if constexpr (std::is_floating_point_v<T>) {
+        return _value.isNumeric();
+    } else if constexpr (std::is_same_v<T, std::string>) {
+        return _value.isString();
+    } else {
+        return true; // composed types are checked by fon itself
+    }
+}
+
+// Converts the parameters sent by a client ({"0": .., "1": .., ...}) into a tuple,
+// rejecting missing or extra parameters and mismatching scalar types
+template <typename Params>
+auto deserializeParams(Json::Value const& _parameters) -> Params {
+    constexpr auto n = std::tuple_size_v<Params>;
+    auto validCount = (n == 0 and _parameters.isNull())
+                   or (_parameters.isObject() and _parameters.size() == n);
+    if (not validCount) {
+        throw std::runtime_error{"expected " + std::to_string(n) + " parameters"};
+    }
+    [&]<size_t ...I>(std::index_sequence<I...>) {
+        auto valid = (true and ... and (_parameters.isMember(std::to_string(I))
+                                        and hasMatchingJsonType<std::tuple_element_t<I, Params>>(_parameters[std::to_string(I)])));
+        if (not valid) {
+            throw std::runtime_error{"invalid parameter"};
+        }
+    }(std::make_index_sequence<n>{});
+    return fon::json::deserialize<Params>(_parameters);
+}
+
 // Converts a json object into a call
 auto callMethod(auto _func, Json::Value _parameters) {
     using Params = typename signature_t<std::decay_t<decltype(_func)>>::params_t;
-    auto paramsAsTuple = fon::json::deserialize<Params>(_parameters);
+    auto paramsAsTuple = deserializeParams<Params>(_parameters);
     std::apply([&](auto&&... params) {
         _func(std::forward<decltype(params)>(params)...);
     }, paramsAsTuple);

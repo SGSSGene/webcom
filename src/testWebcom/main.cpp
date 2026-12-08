@@ -304,9 +304,14 @@ TEST_CASE("invalid usage is rejected", "[webcom][errors]") {
     wrongType["params"]["0"]["not"] = "a string";
     CHECK_THROWS(view->dispatchSignalFromClient(wrongType)); // wrong parameter type
 
-    // documents current (lenient) behaviour: extra parameters are ignored, scalars are converted
-    CHECK_NOTHROW(view->dispatchSignalFromClient(clientCall("addText", 1, 2, 3)));
-    CHECK(inbox.last()["params"]["0"] == "1");
+    CHECK_THROWS_AS(view->dispatchSignalFromClient(clientCall("addText", std::string{"a"}, 2)), std::runtime_error); // extra
+    CHECK_THROWS_AS(view->dispatchSignalFromClient(clientCall("addText")), std::runtime_error);                       // missing
+    CHECK_THROWS_AS(view->dispatchSignalFromClient(clientCall("addText", 1)), std::runtime_error);                    // int for string
+    auto nullForInt = webcom::Controller<webcom::widget::ReadAndWriteValue<int>>{};
+    auto nullView = nullForInt.makeView([](Json::Value) {});
+    auto nullMsg = clientCall("setValue", 1);
+    nullMsg["params"]["0"] = Json::Value{};
+    CHECK_THROWS_AS(nullView->dispatchSignalFromClient(nullMsg), std::runtime_error);                             // null for int
 
     auto chat = Chat{};
     CHECK_THROWS_AS(Chat::View{chat}, std::logic_error); // views only via Controller::makeView

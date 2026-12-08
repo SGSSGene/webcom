@@ -5,10 +5,8 @@
 #include "View.h"
 
 #include <channel/value_mutex.h>
-#include <fmt/format.h>
 #include <fon/json.h>
 #include <fon/std/all.h>
-#include <map>
 #include <string_view>
 #include <unordered_set>
 

@@ -5,7 +5,6 @@
 #include "Controller.h"
 #include "View.h"
 
-#include <cassert>
 #include <channel/value_mutex.h>
 #include <fmt/format.h>
 #include <stdexcept>
@@ -19,7 +18,6 @@ class Services {
 public:
     using View   = ServicesView;
     using SendCB = std::function<void(Json::Value)>;
-    using CB     = std::function<std::unique_ptr<webcom::View>(SendCB)>;
 
 private:
     Controller<Services&> controller{*this};

@@ -7,6 +7,11 @@
 #include <fon/json.h>
 #include <fon/std/all.h>
 #include <webcom/webcom.h>
+#include <webcom/widget/all.h>
+
+#include <stdexcept>
+#include <string>
+#include <vector>
 
 /**
  * A very simple chat....it is just a list with a lock
@@ -117,4 +122,197 @@ R"([{"action":"msgToClient","params":{"0":0,"1":[{"action":"addMsg","params":{"0
     }
 
     CHECK(expectedMessagesToBeSend.empty());
+}
+
+namespace {
+
+// Collects every single call sent to a client (bulk messages are flattened)
+struct Inbox {
+    std::vector<Json::Value> calls;
+
+    auto sender() {
+        return [this](Json::Value node) {
+            REQUIRE(node.isArray());
+            for (auto const& call : node) {
+                calls.push_back(call);
+            }
+        };
+    }
+    auto actions() const {
+        auto r = std::vector<std::string>{};
+        for (auto const& c : calls) r.push_back(c["action"].asString());
+        return r;
+    }
+    auto last() const -> Json::Value const& {
+        REQUIRE(!calls.empty());
+        return calls.back();
+    }
+};
+
+// A message as the client would send it
+template <typename ...Args>
+auto clientCall(std::string_view _action, Args&&... _args) {
+    return webcom::detail::convertToMessage(_action, std::forward<Args>(_args)...);
+}
+
+auto subscribeMsg(size_t _id, std::string _service) {
+    return clientCall("subscribe", _id, std::move(_service));
+}
+
+struct Echo {
+    struct View : webcom::View {
+        View(Echo&) {}
+
+        static constexpr void reflect(auto& visitor) {
+            visitor("shout", &View::shout);
+            visitor("twice", &View::twice);
+        }
+        void shout(std::string s) {
+            callOthers("heard", s);
+        }
+        void twice() {
+            bulkCall().add("first", 1).add("second", 2).sendBack();
+        }
+    };
+};
+
+struct Shapes {
+    std::vector<std::string> log;
+
+    struct View : webcom::View {
+        Shapes& model;
+        View(Shapes& _model) : model{_model} {
+            registerMethod("constRef", &View::constRef);
+            registerMethod("constFn",  &View::constFn);
+            registerMethod("returns",  &View::returns);
+            registerMethod("nothrow",  &View::nothrow);
+            registerMethod("lambda",   [this](int x) { model.log.push_back("lambda" + std::to_string(x)); });
+        }
+        void constRef(std::string const& s) { model.log.push_back("constRef" + s); }
+        void constFn(int x) const           { model.log.push_back("constFn" + std::to_string(x)); }
+        int  returns(int x)                 { model.log.push_back("returns" + std::to_string(x)); return x; }
+        void nothrow(int x) noexcept        { model.log.push_back("nothrow" + std::to_string(x)); }
+    };
+};
+
+}
+
+TEST_CASE("ReadValue widget", "[webcom][widget]") {
+    auto controller = webcom::Controller<webcom::widget::ReadValue<int>>{};
+    auto inbox = Inbox{};
+    auto view = controller.makeView(inbox.sender());
+
+    CHECK(inbox.actions() == std::vector<std::string>{"init", "__ctor"});
+    CHECK(inbox.calls[0]["params"]["0"] == 0);
+    CHECK(inbox.calls[1]["params"]["0"].empty()); // nothing callable by the client
+
+    controller->setValue(5);
+    CHECK(inbox.last()["action"] == "setValue");
+    CHECK(inbox.last()["params"]["0"] == 5);
+
+    // a client can not write the value
+    CHECK_THROWS_AS(view->dispatchSignalFromClient(clientCall("setValue", 7)), std::runtime_error);
+}
+
+TEST_CASE("ReadAndWriteValue widget", "[webcom][widget]") {
+    auto controller = webcom::Controller<webcom::widget::ReadAndWriteValue<int>>{};
+    auto inboxA = Inbox{};
+    auto inboxB = Inbox{};
+    auto viewA = controller.makeView(inboxA.sender());
+    auto viewB = controller.makeView(inboxB.sender());
+
+    viewA->dispatchSignalFromClient(clientCall("setValue", 7));
+    for (auto* inbox : {&inboxA, &inboxB}) {
+        CHECK(inbox->last()["action"] == "setValue");
+        CHECK(inbox->last()["params"]["0"] == 7);
+    }
+
+    // a new client starts with the current value
+    auto inboxC = Inbox{};
+    auto viewC = controller.makeView(inboxC.sender());
+    CHECK(inboxC.calls.at(0)["action"] == "init");
+    CHECK(inboxC.calls.at(0)["params"]["0"] == 7);
+}
+
+TEST_CASE("callOthers and bulk calls", "[webcom][view]") {
+    auto controller = webcom::Controller<Echo>{};
+    auto inboxA = Inbox{};
+    auto inboxB = Inbox{};
+    auto viewA = controller.makeView(inboxA.sender());
+    auto viewB = controller.makeView(inboxB.sender());
+    inboxA.calls.clear();
+    inboxB.calls.clear();
+
+    viewA->dispatchSignalFromClient(clientCall("shout", std::string{"hi"}));
+    CHECK(inboxA.calls.empty());
+    CHECK(inboxB.actions() == std::vector<std::string>{"heard"});
+
+    auto raw = std::vector<Json::Value>{};
+    auto viewC = controller.makeView([&](Json::Value n) { raw.push_back(n); });
+    raw.clear();
+    viewC->dispatchSignalFromClient(clientCall("twice"));
+    REQUIRE(raw.size() == 1); // one message ...
+    REQUIRE(raw[0].size() == 2); // ... carrying two calls
+    CHECK(raw[0][0]["action"] == "first");
+    CHECK(raw[0][1]["action"] == "second");
+}
+
+TEST_CASE("registerMethod accepts different callable shapes", "[webcom][view]") {
+    auto controller = webcom::Controller<Shapes>{};
+    auto inbox = Inbox{};
+    auto view = controller.makeView(inbox.sender());
+    view->dispatchSignalFromClient(clientCall("constRef", std::string{"a"}));
+    view->dispatchSignalFromClient(clientCall("constFn", 1));
+    view->dispatchSignalFromClient(clientCall("returns", 2));
+    view->dispatchSignalFromClient(clientCall("nothrow", 3));
+    view->dispatchSignalFromClient(clientCall("lambda", 4));
+    auto& log = (*controller).model.log;
+    CHECK(log == std::vector<std::string>{"constRefa", "constFn1", "returns2", "nothrow3", "lambda4"});
+}
+
+TEST_CASE("services: ping, subscribe and unsubscribe", "[webcom][services]") {
+    auto services = webcom::Services{};
+    auto chat = webcom::Controller<Chat>{};
+    services.registerController("chat", chat);
+    auto serviceController = webcom::Controller<webcom::Services&>{services};
+    auto inbox = Inbox{};
+    auto uv = serviceController.makeView(inbox.sender());
+
+    uv->dispatchSignalFromClient(clientCall("ping"));
+    CHECK(inbox.last()["action"] == "pong");
+
+    uv->dispatchSignalFromClient(subscribeMsg(0, "chat"));
+    CHECK_THROWS_AS(uv->dispatchSignalFromClient(subscribeMsg(0, "chat")), std::runtime_error);   // id in use
+    CHECK_THROWS_AS(uv->dispatchSignalFromClient(subscribeMsg(1, "unknown")), std::runtime_error);
+
+    uv->dispatchSignalFromClient(clientCall("unsubscribe", size_t{0}));
+    auto msg = clientCall("msgFromClient", size_t{0}, clientCall("addText", std::string{"x"}));
+    CHECK_THROWS(uv->dispatchSignalFromClient(msg)); // no longer subscribed
+
+    uv.reset();
+    services.removeController("chat");
+}
+
+TEST_CASE("invalid usage is rejected", "[webcom][errors]") {
+    auto controller = webcom::Controller<Chat>{};
+    auto inbox = Inbox{};
+    auto view = controller.makeView(inbox.sender());
+
+    CHECK_THROWS_AS(view->dispatchSignalFromClient(clientCall("unknown")), std::runtime_error);
+    auto wrongType = Json::Value{};
+    wrongType["action"] = "addText";
+    wrongType["params"]["0"]["not"] = "a string";
+    CHECK_THROWS(view->dispatchSignalFromClient(wrongType)); // wrong parameter type
+
+    // documents current (lenient) behaviour: extra parameters are ignored, scalars are converted
+    CHECK_NOTHROW(view->dispatchSignalFromClient(clientCall("addText", 1, 2, 3)));
+    CHECK(inbox.last()["params"]["0"] == "1");
+
+    auto chat = Chat{};
+    CHECK_THROWS_AS(Chat::View{chat}, std::logic_error); // views only via Controller::makeView
+
+    auto services = webcom::Services{};
+    services.registerController("chat", controller);
+    CHECK_THROWS_AS(services.registerController("chat", controller), std::logic_error);
+    services.removeController("chat");
 }

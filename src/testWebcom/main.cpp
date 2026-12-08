@@ -16,8 +16,11 @@ static auto toJsonString(Json::Value const& _node) -> std::string {
 }
 #include <webcom/widget/all.h>
 
+#include <atomic>
+#include <chrono>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 /**
@@ -482,4 +485,53 @@ TEST_CASE("removeController from within a view", "[webcom][services]") {
     // outside of a dispatch it works
     services.removeController("remover");
     CHECK_THROWS(uv->dispatchSignalFromClient(removeMsg("remover")));
+}
+
+TEST_CASE("removeController races with client calls", "[webcom][services][threads]") {
+    auto services = webcom::Services{};
+    auto received = std::atomic<size_t>{0};
+    auto uv = services.subscribe("services", [&](Json::Value) { ++received; });
+
+    // client thread: subscribes, calls and unsubscribes as fast as it can;
+    // 'reached' counts calls that arrived at a live controller
+    auto stop    = std::atomic<bool>{false};
+    auto reached = std::atomic<size_t>{0};
+    auto client = std::thread{[&] {
+        for (size_t i{0}; not stop; ++i) {
+            auto id = i % 4;
+            try {
+                uv->dispatchSignalFromClient(subscribeMsg(id, "value"));
+            } catch (std::exception const&) {} // id in use or no controller registered
+            try {
+                uv->dispatchSignalFromClient(clientCall("msgFromClient", id, clientCall("setValue", int(i))));
+                ++reached;
+            } catch (std::exception const&) {} // not subscribed (anymore)
+            if (i % 3 == 0) {
+                uv->dispatchSignalFromClient(clientCall("unsubscribe", id));
+            }
+        }
+    }};
+
+    constexpr size_t rounds = 100;
+    auto roundsWithClientCalls = size_t{0};
+    for (size_t round{0}; round < rounds; ++round) {
+        auto controller = webcom::Controller<webcom::widget::ReadAndWriteValue<int>>{};
+        services.registerController("value", controller);
+
+        // let the client reach this controller (bounded, so a broken build fails instead of hanging)
+        auto start    = reached.load();
+        auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{2};
+        while (reached < start + 2 and std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::yield();
+        }
+        roundsWithClientCalls += (reached >= start + 2);
+
+        controller->setValue(int(round)); // server side update, sent to the client's subscriptions
+        services.removeController("value");
+    } // controller destroyed while the client keeps calling
+
+    stop = true;
+    client.join();
+    CHECK(roundsWithClientCalls == rounds);
+    CHECK(received > 0);
 }

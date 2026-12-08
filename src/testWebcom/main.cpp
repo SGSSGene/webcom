@@ -435,3 +435,51 @@ TEST_CASE("registerAllMethods exposes plain member functions", "[webcom][reflect
     CHECK_THROWS_AS(view->dispatchSignalFromClient(clientCall("helper")), std::runtime_error);
 }
 #endif
+
+namespace {
+// a model whose views remove controllers while executing a client call
+struct Remover {
+    webcom::Services& services;
+
+    struct View : webcom::View {
+        Remover& model;
+        View(Remover& _model) : model{_model} {
+            registerMethod("remove", &View::remove);
+        }
+        void remove(std::string name) {
+            model.services.removeController(name);
+            callBack("removed", name); // this view must still be alive
+        }
+    };
+};
+}
+
+TEST_CASE("removeController from within a view", "[webcom][services]") {
+    auto services = webcom::Services{};
+    auto remover  = webcom::Controller<Remover>{Remover{services}};
+    auto chat     = webcom::Controller<Chat>{};
+    services.registerController("remover", remover);
+    services.registerController("chat", chat);
+
+    auto inbox = Inbox{};
+    auto uv = services.subscribe("services", inbox.sender());
+    uv->dispatchSignalFromClient(subscribeMsg(0, "remover"));
+    uv->dispatchSignalFromClient(subscribeMsg(1, "chat"));
+    auto removeMsg = [](std::string name) {
+        return clientCall("msgFromClient", size_t{0}, clientCall("remove", std::move(name)));
+    };
+
+    // its own controller: rejected, nothing changed
+    CHECK_THROWS_AS(uv->dispatchSignalFromClient(removeMsg("remover")), std::logic_error);
+    CHECK_NOTHROW(services.findController("remover"));
+
+    // another controller: allowed, its subscription is closed
+    uv->dispatchSignalFromClient(removeMsg("chat"));
+    CHECK(inbox.last()["params"]["1"][0]["action"] == "removed");
+    CHECK_THROWS(services.findController("chat"));
+    CHECK_THROWS(uv->dispatchSignalFromClient(clientCall("msgFromClient", size_t{1}, clientCall("addText", std::string{"x"}))));
+
+    // outside of a dispatch it works
+    services.removeController("remover");
+    CHECK_THROWS(uv->dispatchSignalFromClient(removeMsg("remover")));
+}

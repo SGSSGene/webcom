@@ -14,6 +14,7 @@
 #include <string_view>
 #include <unordered_map>
 #include <unordered_set>
+#include <vector>
 
 namespace webcom {
 
@@ -31,6 +32,8 @@ private:
     // (recursive: a subscription to "services" creates a ServicesView while holding it)
     std::recursive_mutex subscriptionMutex;
     std::unordered_set<ServicesView*> servicesViews;
+    // subscribed views currently executing a client call (nested subscriptions stack up)
+    std::vector<webcom::View const*> dispatching;
 
     Controller<Services&> controller{*this};
 
@@ -46,7 +49,8 @@ private:
 
 public:
     // Removes the controller and closes all subscriptions onto it,
-    // afterwards the controller may be destroyed
+    // afterwards the controller may be destroyed.
+    // Throws std::logic_error (and changes nothing) if called from a method of one of the controller's views.
     void removeController(std::string_view _key);
 
     // register a controller with a external lifetime

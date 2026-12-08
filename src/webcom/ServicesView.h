@@ -5,6 +5,7 @@
 #include "Services.h"
 #include "View.h"
 
+#include <algorithm>
 #include <fon/json.h>
 #include <memory>
 #include <mutex>
@@ -66,6 +67,12 @@ struct ServicesView : View {
     void message(size_t id, Json::Value data) {
         auto g = std::lock_guard{services.subscriptionMutex};
         auto& ptr = views.at(id).view;
+        // the view must not be closed while it executes (see Services::removeController)
+        services.dispatching.push_back(ptr.get());
+        struct Pop {
+            std::vector<webcom::View const*>& stack;
+            ~Pop() { stack.pop_back(); }
+        } pop{services.dispatching};
         ptr->dispatchSignalFromClient(data);
     }
 
@@ -75,6 +82,8 @@ struct ServicesView : View {
 };
 
 inline void Services::removeController(std::string_view _key) {
+    // same lock order as ServicesView::subscribe: subscriptionMutex, then controllerList
+    auto g = std::lock_guard{subscriptionMutex};
     ControllerBase* controller{};
     {
         auto [guard, list] = *controllerList;
@@ -83,10 +92,17 @@ inline void Services::removeController(std::string_view _key) {
             return;
         }
         controller = iter->second;
+        // only this thread can be dispatching (others wait for subscriptionMutex);
+        // closing a view that is executing a client call would destroy it under its own feet
+        for (auto* servicesView : servicesViews) {
+            for (auto const& [id, subscription] : servicesView->views) {
+                if (subscription.controller == controller and std::ranges::contains(dispatching, subscription.view.get())) {
+                    throw std::logic_error{fmt::format("controller \"{}\" can not be removed from within one of its views", _key)};
+                }
+            }
+        }
         list->erase(iter);
     }
-    // no new subscriptions can be created now, close the existing ones
-    auto g = std::lock_guard{subscriptionMutex};
     // destroyed after the loop, a closed view may itself be a ServicesView (changing servicesViews)
     auto closed = std::vector<std::unique_ptr<webcom::View>>{};
     for (auto* servicesView : servicesViews) {

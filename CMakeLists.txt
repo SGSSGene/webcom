@@ -20,6 +20,14 @@ endif()
 
 enable_testing()
 
+# tests of the browser client share/webcom/webcom.js, if node is available
+if (WEBCOM_BUILD_TEST)
+    find_program(WEBCOM_NODE_EXECUTABLE node)
+    if (WEBCOM_NODE_EXECUTABLE)
+        add_test(NAME webcomJs COMMAND ${WEBCOM_NODE_EXECUTABLE} --test ${CMAKE_CURRENT_SOURCE_DIR}/src/testWebcom/webcom.test.js)
+    endif()
+endif()
+
 # the tests are additionally built in the other reflection mode, so both code paths stay tested
 if (WEBCOM_BUILD_TEST)
     if (NOT WEBCOM_USE_REFLECTION)

@@ -20,7 +20,7 @@ jobs:
         reflection: [OFF, ON]
     steps:
       - name: Install toolchain
-        run: pacman -Syu --noconfirm --needed gcc cmake make git
+        run: pacman -Syu --noconfirm --needed gcc cmake make git nodejs # node: tests of webcom.js
       - uses: actions/checkout@v4
       # ${{ github.workspace }} is the host path in container jobs, $GITHUB_WORKSPACE the one inside the container
       - name: Set CPM cache directory

@@ -357,3 +357,43 @@ TEST_CASE("removeController closes its subscriptions", "[webcom][services]") {
     services.removeController("chat2");
     services.removeController("other");
 }
+
+TEST_CASE("parameter types are checked strictly", "[webcom][params]") {
+    // parameters as a client would send them
+    auto params = [](std::string_view _value) {
+        auto text = "{\"0\":" + std::string{_value} + "}";
+        auto node = Json::Value{};
+        REQUIRE(webcom::details::parseJson(text, node));
+        return node;
+    };
+    using webcom::detail::deserializeParams;
+
+    SECTION("bool") {
+        using P = std::tuple<bool>;
+        CHECK(std::get<0>(deserializeParams<P>(params("true"))) == true);
+        CHECK(std::get<0>(deserializeParams<P>(params("false"))) == false);
+        CHECK_THROWS_AS(deserializeParams<P>(params("1")), std::runtime_error);
+        CHECK_THROWS_AS(deserializeParams<P>(params("\"true\"")), std::runtime_error);
+    }
+    SECTION("floating point") {
+        using P = std::tuple<double>;
+        CHECK(std::get<0>(deserializeParams<P>(params("1.5"))) == 1.5);
+        CHECK(std::get<0>(deserializeParams<P>(params("2"))) == 2.0);
+        CHECK(std::get<0>(deserializeParams<P>(params("-3"))) == -3.0);
+        CHECK_THROWS_AS(deserializeParams<P>(params("true")), std::runtime_error);
+        CHECK_THROWS_AS(deserializeParams<P>(params("\"1.5\"")), std::runtime_error);
+    }
+    SECTION("integer") {
+        using P = std::tuple<int>;
+        CHECK(std::get<0>(deserializeParams<P>(params("1.0"))) == 1); // whole numbers are accepted
+        CHECK(std::get<0>(deserializeParams<P>(params("-7"))) == -7);
+        CHECK_THROWS_AS(deserializeParams<P>(params("1.5")), std::runtime_error);
+        CHECK_THROWS_AS(deserializeParams<P>(params("true")), std::runtime_error);
+        CHECK_THROWS(deserializeParams<P>(params("1e30"))); // out of range
+    }
+    SECTION("unsigned") {
+        using P = std::tuple<size_t>;
+        CHECK(std::get<0>(deserializeParams<P>(params("3"))) == 3);
+        CHECK_THROWS(deserializeParams<P>(params("-1")));
+    }
+}

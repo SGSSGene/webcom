@@ -321,3 +321,39 @@ TEST_CASE("invalid usage is rejected", "[webcom][errors]") {
     CHECK_THROWS_AS(services.registerController("chat", controller), std::logic_error);
     services.removeController("chat");
 }
+
+TEST_CASE("removeController closes its subscriptions", "[webcom][services]") {
+    auto services = webcom::Services{};
+    auto serviceController = webcom::Controller<webcom::Services&>{services};
+    auto inbox = Inbox{};
+    auto uv = serviceController.makeView(inbox.sender());
+
+    auto other = webcom::Controller<Echo>{};
+    services.registerController("other", other);
+    uv->dispatchSignalFromClient(subscribeMsg(1, "other"));
+    {
+        auto chat = webcom::Controller<Chat>{};
+        services.registerController("chat", chat);
+        uv->dispatchSignalFromClient(subscribeMsg(0, "chat"));
+        uv->dispatchSignalFromClient(subscribeMsg(2, "services")); // nested, closed by removeController("services") below
+        services.removeController("chat");
+    } // chat is destroyed, no view may refer to it anymore
+
+    auto msg = clientCall("msgFromClient", size_t{0}, clientCall("addText", std::string{"x"}));
+    CHECK_THROWS(uv->dispatchSignalFromClient(msg)); // subscription 0 is gone
+
+    // other subscriptions are untouched
+    inbox.calls.clear();
+    uv->dispatchSignalFromClient(clientCall("msgFromClient", size_t{1}, clientCall("twice")));
+    CHECK(inbox.actions() == std::vector<std::string>{"msgToClient"});
+
+    // the id can be reused
+    services.registerController("chat2", other);
+    uv->dispatchSignalFromClient(subscribeMsg(0, "chat2"));
+
+    services.removeController("services");
+    CHECK_THROWS(uv->dispatchSignalFromClient(clientCall("msgFromClient", size_t{2}, clientCall("ping"))));
+
+    services.removeController("chat2");
+    services.removeController("other");
+}

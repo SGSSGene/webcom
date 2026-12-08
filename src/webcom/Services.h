@@ -7,8 +7,10 @@
 
 #include <channel/value_mutex.h>
 #include <fmt/format.h>
+#include <mutex>
 #include <stdexcept>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace webcom {
 
@@ -20,15 +22,22 @@ public:
     using SendCB = std::function<void(Json::Value)>;
 
 private:
+    friend ServicesView;
+
+    // guards servicesViews and the subscriptions of every ServicesView
+    // (recursive: a subscription to "services" creates a ServicesView while holding it)
+    std::recursive_mutex subscriptionMutex;
+    std::unordered_set<ServicesView*> servicesViews;
+
     Controller<Services&> controller{*this};
 
     // list of control objects and a function to create a new view onto them
     channel::value_mutex<std::unordered_map<std::string, ControllerBase*>> controllerList;
 
 public:
-    void removeController(std::string_view _key) {
-        controllerList->erase(std::string{_key});
-    }
+    // Removes the controller and closes all subscriptions onto it,
+    // afterwards the controller may be destroyed
+    void removeController(std::string_view _key);
 
     // register a controller with a external lifetime
     template <typename T, typename TView>
@@ -43,14 +52,18 @@ public:
         registerController("services", controller);
     }
 
-    auto subscribe(std::string_view _serviceName, SendCB _send) -> std::unique_ptr<webcom::View> {
+    auto findController(std::string_view _serviceName) -> ControllerBase& {
         auto [guard, list] = *controllerList;
 
         auto iter = list->find(std::string{_serviceName}); //!TODO how to make it work with std::string_view
         if (iter == list->end()) {
             throw std::runtime_error(fmt::format("unknown service \"{}\"", _serviceName));
         }
-        return iter->second->makeView(std::move(_send));
+        return *iter->second;
+    }
+
+    auto subscribe(std::string_view _serviceName, SendCB _send) -> std::unique_ptr<webcom::View> {
+        return findController(_serviceName).makeView(std::move(_send));
     }
 };
 

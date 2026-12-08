@@ -26,6 +26,18 @@
 namespace webcom {
 namespace details {
 
+// compact single line json
+inline auto toJsonString(Json::Value const& _node) -> std::string {
+    auto builder = Json::StreamWriterBuilder{};
+    builder["indentation"] = "";
+    return Json::writeString(builder, _node);
+}
+
+inline bool parseJson(std::string_view _text, Json::Value& _node) {
+    auto reader = std::unique_ptr<Json::CharReader>{Json::CharReaderBuilder{}.newCharReader()};
+    return reader->parse(_text.data(), _text.data() + _text.size(), &_node, nullptr);
+}
+
 
 struct WebSocketHandler : cndl::WebsocketHandler {
     using UserData = std::unique_ptr<View>;
@@ -72,7 +84,7 @@ struct WebSocketHandler : cndl::WebsocketHandler {
     void onOpen([[maybe_unused]] Request const& request, Websocket& ws) {
         auto g = std::lock_guard{mutex};
         auto view = services.subscribe("services", [&ws](Json::Value node) {
-            auto msg = Json::FastWriter{}.write(node);
+            auto msg = toJsonString(node);
             ws.send(msg);
         });
         cndlUserData.try_emplace(&ws, std::move(view));
@@ -91,7 +103,7 @@ struct WebSocketHandler : cndl::WebsocketHandler {
             auto const& message = std::get<std::string_view>(msg);
             try {
                 Json::Value node;
-                if (not Json::Reader{}.parse(std::string{message}, node) or not node.isObject()) {
+                if (not parseJson(message, node) or not node.isObject()) {
                     throw std::runtime_error("invalid message");
                 }
                 userData->dispatchSignalFromClient(node);

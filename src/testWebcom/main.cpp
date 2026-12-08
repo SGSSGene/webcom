@@ -7,6 +7,13 @@
 #include <fon/json.h>
 #include <fon/std/all.h>
 #include <webcom/webcom.h>
+
+// compact single line json, as sent to the client
+static auto toJsonString(Json::Value const& _node) -> std::string {
+    auto builder = Json::StreamWriterBuilder{};
+    builder["indentation"] = "";
+    return Json::writeString(builder, _node);
+}
 #include <webcom/widget/all.h>
 
 #include <stdexcept>
@@ -52,14 +59,11 @@ TEST_CASE("try controller", "[webcom][controller]") {
     auto chatController = webcom::Controller<Chat&>{chat};
 
     auto expectedMessagesToBeSend = std::vector<std::string>{
-R"([{"action":"init","params":{"0":[]}}]
-)",
-R"([{"action":"__ctor","params":{"0":["addText"]}}]
-)",
-R"([{"action":"addMsg","params":{"0":"uiae"}}]
-)"};
+R"([{"action":"init","params":{"0":[]}}])",
+R"([{"action":"__ctor","params":{"0":["addText"]}}])",
+R"([{"action":"addMsg","params":{"0":"uiae"}}])"};
     auto cc = chatController.makeView([&](Json::Value node) {
-        auto actual = Json::FastWriter{}.write(node);
+        auto actual = toJsonString(node);
 
         REQUIRE(!expectedMessagesToBeSend.empty());
 
@@ -86,16 +90,12 @@ TEST_CASE("try services", "[webcom][services]") {
     auto serviceController = webcom::Controller<webcom::Services&>{services};
 
     auto expectedMessagesToBeSend = std::vector<std::string>{
-R"([{"action":"__ctor","params":{"0":["msgFromClient","ping","subscribe","unsubscribe"]}}]
-)",
-R"([{"action":"msgToClient","params":{"0":0,"1":[{"action":"init","params":{"0":[]}}]}}]
-)",
-R"([{"action":"msgToClient","params":{"0":0,"1":[{"action":"__ctor","params":{"0":["addText"]}}]}}]
-)",
-R"([{"action":"msgToClient","params":{"0":0,"1":[{"action":"addMsg","params":{"0":"uiae"}}]}}]
-)"};
+R"([{"action":"__ctor","params":{"0":["msgFromClient","ping","subscribe","unsubscribe"]}}])",
+R"([{"action":"msgToClient","params":{"0":0,"1":[{"action":"init","params":{"0":[]}}]}}])",
+R"([{"action":"msgToClient","params":{"0":0,"1":[{"action":"__ctor","params":{"0":["addText"]}}]}}])",
+R"([{"action":"msgToClient","params":{"0":0,"1":[{"action":"addMsg","params":{"0":"uiae"}}]}}])"};
     auto uv = serviceController.makeView([&](Json::Value node) {
-        auto actual = Json::FastWriter{}.write(node);
+        auto actual = toJsonString(node);
 
         REQUIRE(!expectedMessagesToBeSend.empty());
 

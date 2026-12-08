@@ -7,6 +7,13 @@
 #include <fon/std/all.h>
 #include <webcom/webcom.h>
 
+// compact single line json, as sent to the client
+static auto toJsonString(Json::Value const& _node) -> std::string {
+    auto builder = Json::StreamWriterBuilder{};
+    builder["indentation"] = "";
+    return Json::writeString(builder, _node);
+}
+
 /**
  * A very simple chat....it is just a list with a lock
  **/
@@ -49,16 +56,12 @@ int main(int argc, char const* const* argv) {
     auto serviceController = webcom::Controller<webcom::Services&>{services};
 
     auto expectedMessagesToBeSend = std::vector<std::string>{
-R"([{"action":"__ctor","params":{"0":["msgFromClient","ping","subscribe","unsubscribe"]}}]
-)",
-R"([{"action":"msgToClient","params":{"0":0,"1":[{"action":"init","params":{"0":[]}}]}}]
-)",
-R"([{"action":"msgToClient","params":{"0":0,"1":[{"action":"__ctor","params":{"0":["addText"]}}]}}]
-)",
-R"([{"action":"msgToClient","params":{"0":0,"1":[{"action":"addMsg","params":{"0":"uiae"}}]}}]
-)"};
+R"([{"action":"__ctor","params":{"0":["msgFromClient","ping","subscribe","unsubscribe"]}}])",
+R"([{"action":"msgToClient","params":{"0":0,"1":[{"action":"init","params":{"0":[]}}]}}])",
+R"([{"action":"msgToClient","params":{"0":0,"1":[{"action":"__ctor","params":{"0":["addText"]}}]}}])",
+R"([{"action":"msgToClient","params":{"0":0,"1":[{"action":"addMsg","params":{"0":"uiae"}}]}}])"};
     auto uv = serviceController.makeView([&](Json::Value node) {
-        auto actual = Json::FastWriter{}.write(node);
+        auto actual = toJsonString(node);
 
         if (expectedMessagesToBeSend.empty()) {
             fmt::print("got:\n{}\n---\n", actual);

@@ -397,3 +397,41 @@ TEST_CASE("parameter types are checked strictly", "[webcom][params]") {
         CHECK_THROWS(deserializeParams<P>(params("-1")));
     }
 }
+
+#ifdef WEBCOM_USE_REFLECTION
+namespace {
+struct Reflected {
+    std::vector<std::string> log;
+
+    struct View : webcom::View {
+        Reflected& model;
+        View(Reflected& _model) : model{_model} {
+            registerAllMethods();
+        }
+        void first(int x)                { model.log.push_back("first" + std::to_string(x)); }
+        void second(std::string s) const { model.log.push_back("second" + s); }
+
+        // not exposed
+        static void helper() {}
+        auto operator==(View const&) const -> bool { return false; }
+    };
+};
+}
+
+TEST_CASE("registerAllMethods exposes plain member functions", "[webcom][reflection]") {
+    auto controller = webcom::Controller<Reflected>{};
+    auto inbox = Inbox{};
+    auto view = controller.makeView(inbox.sender());
+
+    auto names = Json::Value{};
+    for (auto const& c : inbox.calls) {
+        if (c["action"] == "__ctor") names = c["params"]["0"];
+    }
+    CHECK(names == fon::json::serialize(std::vector<std::string>{"first", "second"}));
+
+    view->dispatchSignalFromClient(clientCall("first", 1));
+    view->dispatchSignalFromClient(clientCall("second", std::string{"x"}));
+    CHECK((*controller).model.log == std::vector<std::string>{"first1", "secondx"});
+    CHECK_THROWS_AS(view->dispatchSignalFromClient(clientCall("helper")), std::runtime_error);
+}
+#endif

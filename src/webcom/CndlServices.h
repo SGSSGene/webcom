@@ -90,12 +90,15 @@ struct WebSocketHandler : cndl::WebsocketHandler {
     }
 
     void onOpen([[maybe_unused]] Request const& request, Websocket& ws) {
-        auto g = std::lock_guard{mutex};
-        auto view = services.subscribe("services", [&ws](Json::Value node) {
-            auto msg = toJsonString(node);
-            ws.send(msg);
-        });
-        cndlUserData.try_emplace(&ws, std::move(view));
+        {
+            auto g = std::lock_guard{mutex};
+            auto view = services.subscribe("services", [&ws](Json::Value node) {
+                auto msg = toJsonString(node);
+                ws.send(msg);
+            });
+            cndlUserData.try_emplace(&ws, std::move(view));
+        }
+        // not under 'mutex': cndl's ping timeout holds its own lock while calling onClose (which takes 'mutex')
         if (pingInterval.count() > 0) {
             ws.setAutoPing(pingInterval, std::min(pingTimeout, pingInterval / 2));
         }

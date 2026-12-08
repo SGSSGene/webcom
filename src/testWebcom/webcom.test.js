@@ -1,0 +1,183 @@
+// SPDX-FileCopyrightText: 2026 Simon Gene Gottlieb
+// SPDX-License-Identifier: CC0-1.0
+
+// Tests of the browser client share/webcom/webcom.js, run with `node --test` (no dependencies).
+// webcom.js is loaded into a fresh context with a fake WebSocket, fake timers and a captured console.
+const test   = require('node:test');
+const assert = require('node:assert/strict');
+const fs     = require('node:fs');
+const path   = require('node:path');
+const vm     = require('node:vm');
+
+const source = fs.readFileSync(path.join(__dirname, '../../share/webcom/webcom.js'), 'utf8');
+
+function load() {
+    const env = {sockets: [], timers: [], console: []};
+
+    class FakeWebSocket {
+        static CONNECTING = 0;
+        static OPEN       = 1;
+        static CLOSING    = 2;
+        static CLOSED     = 3;
+        constructor(url) {
+            this.url        = url;
+            this.readyState = FakeWebSocket.CONNECTING;
+            this.sent       = [];
+            env.sockets.push(this);
+        }
+        send(text) {
+            // a browser would not deliver it
+            assert.equal(this.readyState, FakeWebSocket.OPEN, 'send on a socket that is not open');
+            this.sent.push(JSON.parse(text));
+        }
+        close() { this.readyState = FakeWebSocket.CLOSING; }
+
+        // driven by the tests, as the browser would
+        open()                 { this.readyState = FakeWebSocket.OPEN; this.onopen({}); }
+        receive(calls)         { this.onmessage({data: JSON.stringify(calls)}); }
+        closedByServer()       { this.readyState = FakeWebSocket.CLOSED; this.onclose({}); }
+        sentActions()          { return this.sent.map(m => m.action); }
+    }
+
+    const record = (level) => (...args) => env.console.push([level, args.map(String).join(' ')]);
+    const context = vm.createContext({
+        WebSocket:     FakeWebSocket,
+        JSON,
+        Object,
+        Error,
+        console:       {log: record('log'), warn: record('warn'), error: record('error')},
+        setInterval:   (f, ms) => { env.timers.push({f, ms, active: true}); return env.timers.length - 1; },
+        clearInterval: (id) => { if (env.timers[id]) env.timers[id].active = false; },
+    });
+    vm.runInContext(source + '\n;this.connectWebcom = connectWebcom;', context);
+    env.connectWebcom = context.connectWebcom;
+    return env;
+}
+
+// the server's first message on a new connection
+const servicesCtor = {action: '__ctor', params: {'0': ['msgFromClient', 'ping', 'subscribe', 'unsubscribe']}};
+const msgToClient  = (id, calls) => ({action: 'msgToClient', params: {'0': id, '1': calls}});
+
+// a connection with one subscription to "chat", whose view offers 'addText'
+function connectedChat(env, methods = {}) {
+    const webcom = env.connectWebcom('ws://host/ws');
+    const ws = env.sockets[0];
+    let chat;
+    webcom.onCTor = () => {
+        chat = webcom.subscribe('chat');
+        chat.methods = methods;
+    };
+    ws.open();
+    ws.receive([servicesCtor]);
+    ws.receive([msgToClient(0, [{action: '__ctor', params: {'0': ['addText']}}])]);
+    return {webcom, ws, chat};
+}
+
+test('calls made before the socket is open are sent once it opens', () => {
+    const env = load();
+    const webcom = env.connectWebcom('ws://host/ws');
+    const ws = env.sockets[0];
+    webcom.__ctor(['ping']);
+    webcom.call.ping();
+    assert.deepEqual(ws.sent, []);
+    ws.open();
+    assert.deepEqual(ws.sentActions(), ['ping']);
+});
+
+test('subscribe, receive calls from the server and call the server', () => {
+    const env = load();
+    const received = [];
+    let ready = 0;
+    const {ws, chat} = connectedChat(env, {
+        __ctor: () => ++ready,
+        init:   (list) => received.push(['init', list]),
+        addMsg: (msg) => received.push(['addMsg', msg]),
+    });
+    assert.deepEqual(ws.sent[0], {action: 'subscribe', params: {'0': 0, '1': 'chat'}});
+    assert.equal(ready, 1);
+    assert.equal(typeof chat.call.addText, 'function');
+
+    // several calls in one message are all dispatched
+    ws.receive([msgToClient(0, [{action: 'init', params: {'0': ['a', 'b']}}, {action: 'addMsg', params: {'0': 'c'}}])]);
+    assert.deepEqual(received, [['init', ['a', 'b']], ['addMsg', 'c']]);
+
+    chat.call.addText('hi');
+    assert.deepEqual(ws.sent.at(-1), {action: 'msgFromClient', params: {'0': 0, '1': {action: 'addText', params: {'0': 'hi'}}}});
+});
+
+test('an adapter without methods does not break the client', () => {
+    const env = load();
+    const webcom = env.connectWebcom('ws://host/ws');
+    const ws = env.sockets[0];
+    let chat;
+    webcom.onCTor = () => { chat = webcom.subscribe('chat'); }; // no chat.methods assigned
+    ws.open();
+    ws.receive([servicesCtor]);
+    ws.receive([msgToClient(0, [{action: '__ctor', params: {'0': ['addText']}}])]);
+    assert.equal(typeof chat.call.addText, 'function');
+    ws.receive([msgToClient(0, [{action: 'init', params: {'0': 1}}])]);
+    assert.deepEqual(env.console, [['warn', "webcom: server called unknown method 'init'"]]);
+});
+
+test('unsubscribe stops the dispatch to the adapter', () => {
+    const env = load();
+    const calls = [];
+    const {ws, chat} = connectedChat(env, {addMsg: (m) => calls.push(m)});
+    chat.unsubscribe();
+    assert.deepEqual(ws.sent.at(-1), {action: 'unsubscribe', params: {'0': 0}});
+    ws.receive([msgToClient(0, [{action: 'addMsg', params: {'0': 'late'}}])]);
+    assert.deepEqual(calls, []);
+    assert.deepEqual(env.console, [['warn', 'webcom: message for unknown subscription 0']]);
+});
+
+test('the keep-alive ping is sent while open and silent', () => {
+    const env = load();
+    const {ws} = connectedChat(env);
+    const timer = env.timers.find(t => t.active);
+    assert.equal(timer.ms, 10000);
+    timer.f();
+    assert.equal(ws.sentActions().at(-1), 'ping');
+    ws.receive([{action: 'pong', params: {}}]);
+    assert.deepEqual(env.console, []);
+});
+
+test('after the connection closed, calls throw and close handlers run once', () => {
+    const env = load();
+    let adapterClosed = 0, connectionClosed = 0;
+    const webcom = env.connectWebcom('ws://host/ws', () => ++connectionClosed);
+    const ws = env.sockets[0];
+    let chat;
+    webcom.onCTor = () => {
+        chat = webcom.subscribe('chat');
+        chat.methods = {onclose: () => ++adapterClosed};
+    };
+    ws.open();
+    ws.receive([servicesCtor]);
+    ws.receive([msgToClient(0, [{action: '__ctor', params: {'0': ['addText']}}])]);
+    const timer = env.timers.find(t => t.active);
+
+    webcom.close();                                   // CLOSING
+    assert.throws(() => chat.call.addText('x'), /connection is closed, can not call 'addText'/);
+    const sent = ws.sent.length;
+    timer.f();                                        // the ping timer stays quiet while closing
+    assert.equal(ws.sent.length, sent);
+
+    ws.closedByServer();                              // CLOSED, 'close' event
+    assert.throws(() => chat.call.addText('x'), /connection is closed/);
+    assert.equal(timer.active, false);
+    assert.equal(adapterClosed, 1);
+    assert.equal(connectionClosed, 1);
+});
+
+test('a websocket error is reported, close handling is left to the close event', () => {
+    const env = load();
+    let connectionClosed = 0;
+    env.connectWebcom('ws://host/ws', () => ++connectionClosed);
+    const ws = env.sockets[0];
+    ws.onerror({type: 'error'});
+    assert.equal(connectionClosed, 0);
+    assert.equal(env.console.length, 1);
+    assert.equal(env.console[0][0], 'error');
+    ws.closedByServer();
+    assert.equal(connectionClosed, 1);
+});

@@ -1,0 +1,72 @@
+# SPDX-FileCopyrightText: 2026 Simon Gene Gottlieb
+# SPDX-License-Identifier: CC0-1.0
+name: CI
+
+on:
+  push:
+  pull_request:
+
+env:
+  CPM_SOURCE_CACHE: ${{ github.workspace }}/.cpm-cache
+
+jobs:
+  build:
+    name: build & test (reflection ${{ matrix.reflection }})
+    runs-on: ubuntu-latest
+    # C++26 and -freflection need a recent GCC (16+)
+    container: archlinux:latest
+    strategy:
+      fail-fast: false
+      matrix:
+        reflection: [OFF, ON]
+    steps:
+      - name: Install toolchain
+        run: pacman -Syu --noconfirm --needed gcc cmake make git
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: .cpm-cache
+          key: cpm-${{ hashFiles('cpmpack.json', 'CMakeLists.txt') }}
+      # builds the library header check (webcom_test_header), the examples and the tests;
+      # the tests are additionally built in the other reflection mode
+      - name: Configure
+        run: cmake -S . -B build -DWEBCOM_USE_REFLECTION=${{ matrix.reflection }}
+      - name: Build
+        run: cmake --build build -j $(nproc)
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+
+  sanitizers:
+    name: tests with ${{ matrix.sanitizer }} sanitizer
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    strategy:
+      fail-fast: false
+      matrix:
+        sanitizer: [address, thread]
+    steps:
+      - name: Install toolchain
+        run: pacman -Syu --noconfirm --needed gcc cmake make git
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: .cpm-cache
+          key: cpm-${{ hashFiles('cpmpack.json', 'CMakeLists.txt') }}
+      - name: Configure
+        run: >
+          cmake -S . -B build -DWEBCOM_BUILD_DEMO=OFF
+          -DCMAKE_CXX_FLAGS="-fsanitize=${{ matrix.sanitizer }} -fno-omit-frame-pointer"
+          -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=${{ matrix.sanitizer }}"
+      - name: Build
+        run: cmake --build build -j $(nproc) --target testWebcom
+      - name: Test
+        env:
+          TSAN_OPTIONS: halt_on_error=1
+        run: ./build/testWebcom
+
+  reuse:
+    name: reuse lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: fsfe/reuse-action@v5

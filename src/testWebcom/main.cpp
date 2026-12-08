@@ -16,8 +16,18 @@ static auto toJsonString(Json::Value const& _node) -> std::string {
 }
 #include <webcom/widget/all.h>
 
+#include <simplyfile/Epoll.h>
+#include <simplyfile/socket/Host.h>
+
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <poll.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
 #include <atomic>
 #include <chrono>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -534,4 +544,208 @@ TEST_CASE("removeController races with client calls", "[webcom][services][thread
     client.join();
     CHECK(roundsWithClientCalls == rounds);
     CHECK(received > 0);
+}
+
+namespace {
+// a free tcp port on localhost (bound to port 0, then released again)
+auto freePort() -> int {
+    auto fd   = ::socket(AF_INET, SOCK_STREAM, 0);
+    auto addr = sockaddr_in{};
+    addr.sin_family      = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    REQUIRE(::bind(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0);
+    auto len = socklen_t{sizeof(addr)};
+    REQUIRE(::getsockname(fd, reinterpret_cast<sockaddr*>(&addr), &len) == 0);
+    ::close(fd);
+    return ntohs(addr.sin_port);
+}
+
+// minimal websocket client, just enough to talk to CndlServices
+struct WsClient {
+    int fd{-1};
+    std::string status; // first line of the http response
+    std::string buffer;
+
+    WsClient(int _port, std::optional<std::string> _origin) {
+        fd = ::socket(AF_INET, SOCK_STREAM, 0);
+        auto addr = sockaddr_in{};
+        addr.sin_family      = AF_INET;
+        addr.sin_port        = htons(_port);
+        addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        REQUIRE(::connect(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0);
+        auto request = "GET /ws HTTP/1.1\r\nHost: 127.0.0.1:" + std::to_string(_port) + "\r\n"
+                       "Upgrade: websocket\r\nConnection: Upgrade\r\n"
+                       "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n"
+                       + (_origin ? "Origin: " + *_origin + "\r\n" : "") + "\r\n";
+        sendAll(request);
+        while (buffer.find("\r\n\r\n") == std::string::npos and readSome(2000)) {}
+        status = buffer.substr(0, buffer.find("\r\n"));
+        if (auto end = buffer.find("\r\n\r\n"); end != std::string::npos) {
+            buffer.erase(0, end + 4);
+        }
+    }
+    WsClient(WsClient const&) = delete;
+    ~WsClient() { ::close(fd); }
+
+    bool upgraded() const { return status.starts_with("HTTP/1.1 101"); }
+
+    void sendAll(std::string_view _data) {
+        while (not _data.empty()) {
+            auto n = ::send(fd, _data.data(), _data.size(), MSG_NOSIGNAL);
+            REQUIRE(n > 0);
+            _data.remove_prefix(n);
+        }
+    }
+    // client frames must be masked
+    void sendFrame(int _opcode, std::string_view _payload) {
+        REQUIRE(_payload.size() < 0x10000);
+        auto frame = std::string{static_cast<char>(0x80 | _opcode)};
+        if (_payload.size() < 126) {
+            frame += static_cast<char>(0x80 | _payload.size());
+        } else {
+            frame += static_cast<char>(0x80 | 126);
+            frame += static_cast<char>(_payload.size() >> 8);
+            frame += static_cast<char>(_payload.size() & 0xff);
+        }
+        char const mask[4] = {1, 2, 3, 4};
+        frame.append(mask, 4);
+        for (size_t i{0}; i < _payload.size(); ++i) {
+            frame += static_cast<char>(_payload[i] ^ mask[i % 4]);
+        }
+        sendAll(frame);
+    }
+    void sendText(std::string_view _text) { sendFrame(0x1, _text); }
+
+    bool readSome(int _timeoutMs) {
+        auto pfd = pollfd{fd, POLLIN, 0};
+        if (::poll(&pfd, 1, _timeoutMs) <= 0) return false;
+        char data[4096];
+        auto n = ::recv(fd, data, sizeof(data), 0);
+        if (n <= 0) return false;
+        buffer.append(data, n);
+        return true;
+    }
+    // the next frame from the server {opcode, payload}, nullopt on timeout or closed connection
+    auto readFrame(int _timeoutMs) -> std::optional<std::pair<int, std::string>> {
+        auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds{_timeoutMs};
+        while (true) {
+            if (buffer.size() >= 2) {
+                auto opcode = buffer[0] & 0x0f;
+                auto len    = size_t(buffer[1] & 0x7f);
+                auto offset = size_t{2};
+                if (len == 126 and buffer.size() >= 4) {
+                    len = (size_t(uint8_t(buffer[2])) << 8) | uint8_t(buffer[3]);
+                    offset = 4;
+                }
+                if (len < 126 or offset == 4) {
+                    if (buffer.size() >= offset + len) {
+                        auto payload = buffer.substr(offset, len);
+                        buffer.erase(0, offset + len);
+                        return std::pair{opcode, payload};
+                    }
+                }
+            }
+            auto left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now());
+            if (left.count() <= 0 or not readSome(left.count())) return std::nullopt;
+        }
+    }
+    // reads frames until a text frame contains _text
+    bool waitForText(std::string_view _text, int _timeoutMs = 2000) {
+        auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds{_timeoutMs};
+        while (std::chrono::steady_clock::now() < deadline) {
+            auto frame = readFrame(50);
+            if (frame and frame->first == 0x1 and frame->second.find(_text) != std::string::npos) return true;
+        }
+        return false;
+    }
+};
+}
+
+TEST_CASE("websocket layer", "[webcom][cndl]") {
+    using namespace std::chrono_literals;
+    auto epoll  = simplyfile::Epoll{};
+    auto server = cndl::Server{epoll};
+    auto port   = freePort();
+    for (auto const& host : simplyfile::getHosts("127.0.0.1", std::to_string(port))) {
+        server.listen(host);
+    }
+    auto chat     = webcom::Controller<Chat>{};
+    auto services = webcom::CndlServices{server, "/ws"};
+    services.registerController("chat", chat);
+    services.handler.allowedOrigins = {"http://allowed.example"};
+    services.handler.pingInterval   = 300ms;
+    services.handler.pingTimeout    = 100ms;
+
+    auto openConnections = [&] {
+        auto g = std::lock_guard{services.handler.mutex};
+        return services.handler.cndlUserData.size();
+    };
+    // the server runs on its own thread, it is stopped (and joined) before anything else is destroyed
+    auto worker = std::jthread{[&](std::stop_token _stop) {
+        while (not _stop.stop_requested()) {
+            epoll.work(1, 20);
+        }
+    }};
+
+    SECTION("origin check") {
+        auto sameOrigin = WsClient{port, "http://127.0.0.1:" + std::to_string(port)};
+        auto noOrigin   = WsClient{port, std::nullopt};
+        auto allowed    = WsClient{port, "http://allowed.example"};
+        auto foreign    = WsClient{port, "http://evil.example"};
+        CHECK(sameOrigin.upgraded());
+        CHECK(noOrigin.upgraded());
+        CHECK(allowed.upgraded());
+        CHECK_FALSE(foreign.upgraded());
+        CHECK(foreign.status.find("404") != std::string::npos);
+    }
+
+    SECTION("invalid messages are dropped, the connection stays usable") {
+        auto client = WsClient{port, std::nullopt};
+        REQUIRE(client.upgraded());
+        CHECK(client.waitForText("__ctor"));
+        for (auto msg : {R"(not json)", R"([1, 2])", R"({"action": "nope"})",
+                         R"({"action": "subscribe", "params": {"0": "x", "1": "chat"}})",
+                         R"({"action": "msgFromClient", "params": {"0": 5, "1": {"action": "addText", "params": {"0": "x"}}}})"}) {
+            client.sendText(msg);
+        }
+        client.sendText(R"({"action": "subscribe", "params": {"0": 0, "1": "chat"}})");
+        CHECK(client.waitForText(R"("action":"init")"));
+        client.sendText(R"({"action": "ping", "params": {}})");
+        CHECK(client.waitForText(R"("action":"pong")"));
+    }
+
+    SECTION("connections that do not answer pings are closed") {
+        auto silent    = WsClient{port, std::nullopt};
+        auto answering = WsClient{port, std::nullopt};
+        REQUIRE(silent.upgraded());
+        REQUIRE(answering.upgraded());
+
+        auto silentClosed    = std::optional<std::string>{};
+        auto answeringClosed = false;
+        auto pongs           = 0;
+        auto deadline = std::chrono::steady_clock::now() + 1500ms; // 5 ping intervals
+        while (std::chrono::steady_clock::now() < deadline) {
+            if (auto frame = silent.readFrame(10); frame and frame->first == 0x8) {
+                silentClosed = frame->second.substr(2); // close code, then reason
+            }
+            if (auto frame = answering.readFrame(10)) {
+                if (frame->first == 0x9) {
+                    answering.sendFrame(0xA, frame->second); // pong
+                    ++pongs;
+                }
+                answeringClosed = answeringClosed or frame->first == 0x8;
+            }
+        }
+        CHECK(silentClosed == "ping timeout");
+        CHECK_FALSE(answeringClosed);
+        CHECK(pongs >= 3);
+        CHECK(openConnections() == 1);
+    }
+
+    // let the server notice the closed clients before it is stopped
+    auto deadline = std::chrono::steady_clock::now() + 2s;
+    while (openConnections() > 0 and std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(10ms);
+    }
+    CHECK(openConnections() == 0);
 }

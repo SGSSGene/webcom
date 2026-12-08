@@ -4,6 +4,7 @@
 
 #include "utility.h"
 
+#include <algorithm>
 #include <channel/value_mutex.h>
 #include <fon/json.h>
 #include <fon/std/all.h>
@@ -19,7 +20,6 @@
 #include <vector>
 
 #ifdef WEBCOM_USE_REFLECTION
-#include <algorithm>
 #include <format>
 #include <meta>
 #endif
@@ -75,6 +75,8 @@ struct View {
         for (auto const& [key, cb] : callablesFromClient) {
             names.push_back(key);
         }
+        // deterministic order, independent of the hash map
+        std::ranges::sort(names);
         callBack("__ctor", names);
     }
 

@@ -81,7 +81,7 @@ TEST_CASE("try services", "[webcom][services]") {
     auto serviceController = webcom::Controller<webcom::Services&>{services};
 
     auto expectedMessagesToBeSend = std::vector<std::string>{
-R"([{"action":"__ctor","params":{"0":["ping","msgFromClient","unsubscribe","subscribe"]}}]
+R"([{"action":"__ctor","params":{"0":["msgFromClient","ping","subscribe","unsubscribe"]}}]
 )",
 R"([{"action":"msgToClient","params":{"0":0,"1":[{"action":"init","params":{"0":[]}}]}}]
 )",

@@ -13,6 +13,7 @@
 #include <json/writer.h>
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <memory>
 #include <mutex>
 #include <regex>
@@ -51,6 +52,13 @@ struct WebSocketHandler : cndl::WebsocketHandler {
     // origins (e.g. "https://example.com") that may connect besides same-origin pages
     std::vector<std::string> allowedOrigins;
 
+    // websocket pings detect dead connections: a connection that does not answer a ping
+    // within pingTimeout is closed (browsers answer automatically); an interval of 0 disables it.
+    // The timeout has to be shorter than the interval, cndl restarts it with every ping
+    // (it is capped to half the interval).
+    std::chrono::milliseconds pingInterval{10'000};
+    std::chrono::milliseconds pingTimeout{5'000};
+
     WebSocketHandler(Services& _services)
         : services {_services}
     {}
@@ -88,6 +96,9 @@ struct WebSocketHandler : cndl::WebsocketHandler {
             ws.send(msg);
         });
         cndlUserData.try_emplace(&ws, std::move(view));
+        if (pingInterval.count() > 0) {
+            ws.setAutoPing(pingInterval, std::min(pingTimeout, pingInterval / 2));
+        }
         fmt::print("new connection\n");
     }
 

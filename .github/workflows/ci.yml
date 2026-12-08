@@ -2,8 +2,10 @@
 # SPDX-License-Identifier: CC0-1.0
 name: CI
 
+# pushes to main, and pull requests (branches of this repository would otherwise run twice)
 on:
   push:
+    branches: [main]
   pull_request:
 
 jobs:

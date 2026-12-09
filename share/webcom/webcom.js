@@ -41,8 +41,10 @@ let connectWebcom = function(url, _onClose) {
     rObj.ws.onmessage = function(evt) {
         if (evt.data) {
             let text = evt.data;
-            let node = JSON.parse(text)[0];
-            dispatch(node, rObj);
+            // an array of calls (several, e.g. from a bulkCall)
+            for (let node of JSON.parse(text)) {
+                dispatch(node, rObj);
+            }
         }
     }
     rObj.ws.onclose = function(evt) {

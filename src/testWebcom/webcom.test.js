@@ -214,3 +214,12 @@ test('a failed call is reported to onerror, or to the console without one', () =
     assert.deepEqual(env.console, [['error', 'webcom: call failed: internal error'],
                                    ['error', 'webcom: call failed: unknown subscription 9']]);
 });
+
+test('several calls in one top-level message are all dispatched', () => {
+    const env = load();
+    const {webcom, ws} = connectedChat(env);
+    let pongs = 0;
+    webcom.methods.pong = () => ++pongs;
+    ws.receive([{action: 'pong', params: {}}, {action: 'pong', params: {}}]);
+    assert.equal(pongs, 2);
+});

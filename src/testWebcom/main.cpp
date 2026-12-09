@@ -19,9 +19,12 @@ using webcom::detail::toJsonString;
 #include <netinet/in.h>
 #include <poll.h>
 #include <sys/socket.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include <atomic>
+#include <csignal>
+#include <cstdio>
 #include <chrono>
 #include <mutex>
 #include <optional>
@@ -318,6 +321,51 @@ TEST_CASE("the methods can only change before the client got their list", "[webc
     CHECK_THROWS_AS(v.registerMethod("later", &Hiding::View::hidden), std::logic_error);
     CHECK_THROWS_AS(v.registerMethod("lambda", [] {}), std::logic_error);
     view->dispatchSignalFromClient(clientCall("visible")); // unchanged
+}
+
+namespace {
+// runs _f in a child process; true if the child was aborted (SIGABRT), false if it exited normally
+bool abortsInChild(auto _f) {
+    auto pid = ::fork();
+    REQUIRE(pid >= 0);
+    if (pid == 0) {
+        std::freopen("/dev/null", "w", stderr); // the expected abort message
+        std::signal(SIGABRT, SIG_DFL);          // inherited from Catch2, which would report it as a failure
+        _f();
+        ::_exit(0);
+    }
+    int status{};
+    REQUIRE(::waitpid(pid, &status, 0) == pid);
+    return WIFSIGNALED(status) and WTERMSIG(status) == SIGABRT;
+}
+}
+
+TEST_CASE("a Controller still in use can not be destroyed", "[webcom][controller]") {
+    // still registered
+    CHECK(abortsInChild([] {
+        auto services = webcom::Services{};
+        auto chat     = webcom::Controller<Chat>{};
+        services.registerController("chat", chat);
+    }));
+    // with an open view
+    CHECK(abortsInChild([] {
+        auto view = std::unique_ptr<webcom::View>{};
+        auto chat = webcom::Controller<Chat>{};
+        view = chat.makeView([](Json::Value) {});
+    }));
+    // removed (or its Services destroyed first) and without views: fine
+    CHECK_FALSE(abortsInChild([] {
+        auto services = webcom::Services{};
+        auto chat     = webcom::Controller<Chat>{};
+        services.registerController("chat", chat);
+        services.removeController("chat");
+    }));
+    CHECK_FALSE(abortsInChild([] {
+        auto chat     = webcom::Controller<Chat>{};
+        auto services = webcom::Services{};
+        services.registerController("chat", chat);
+        auto view = chat.makeView([](Json::Value) {});
+    }));
 }
 
 TEST_CASE("services: ping, subscribe and unsubscribe", "[webcom][services]") {

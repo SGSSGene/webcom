@@ -138,6 +138,7 @@ R"([{"action":"msgToClient","params":{"0":0,"1":[{"action":"addMsg","params":{"0
     }
 
     CHECK(expectedMessagesToBeSend.empty());
+    uv.reset(); // closes the subscription without a message
     services.removeController("chat");
 }
 
@@ -598,6 +599,37 @@ struct Remover {
         }
     };
 };
+}
+
+TEST_CASE("removeController tells the client which subscriptions it closed", "[webcom][services]") {
+    auto services = webcom::Services{};
+    auto chat     = webcom::Controller<Chat>{};
+    auto other    = webcom::Controller<Echo>{};
+    services.registerController("chat", chat);
+    services.registerController("other", other);
+    auto inbox = Inbox{};
+    auto uv = services.subscribe("services", inbox.sender());
+    uv->dispatchSignalFromClient(subscribeMsg(0, "chat"));
+    uv->dispatchSignalFromClient(subscribeMsg(1, "other"));
+    uv->dispatchSignalFromClient(subscribeMsg(2, "chat"));
+    inbox.calls.clear();
+
+    services.removeController("chat");
+    auto closed = std::vector<Json::UInt64>{};
+    for (auto const& c : inbox.calls) {
+        CHECK(c["action"] == "unsubscribed");
+        closed.push_back(c["params"]["0"].asUInt64());
+    }
+    std::ranges::sort(closed);
+    CHECK(closed == std::vector<Json::UInt64>{0, 2});
+
+    // an unsubscribe of the client itself is not answered
+    inbox.calls.clear();
+    uv->dispatchSignalFromClient(clientCall("unsubscribe", size_t{1}));
+    CHECK(inbox.calls.empty());
+
+    uv.reset();
+    services.removeController("other");
 }
 
 TEST_CASE("removeController from within a view", "[webcom][services]") {

@@ -159,6 +159,14 @@ let connectWebcom = function(url, _onClose) {
         pong: function() {
             // answer to the keep-alive ping, nothing to do
         },
+        unsubscribed: function(id) {
+            // the server closed the subscription (e.g. its controller was removed)
+            let adapter = rObj.dispatcher[id];
+            delete rObj.dispatcher[id];
+            if (adapter?.methods?.onclose != null) {
+                adapter.methods.onclose();
+            }
+        },
         subscribeFailed: function(id, reason) {
             let adapter = rObj.dispatcher[id];
             delete rObj.dispatcher[id];

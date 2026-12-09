@@ -153,6 +153,7 @@ inline void Services::removeController(std::string_view _key) {
                 return false;
             }
             closed.push_back(std::move(_entry.second.view));
+            servicesView->callBack("unsubscribed", _entry.first); // the client closes its adapter
             return true;
         });
     }

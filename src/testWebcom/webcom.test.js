@@ -250,3 +250,24 @@ test('subscribe before the connection is ready gives a clear error', () => {
     webcom.subscribe('chat');
     assert.deepEqual(ws.sent.at(-1), {action: 'subscribe', params: {'0': 0, '1': 'chat'}});
 });
+
+test('a subscription closed by the server is dropped and its onclose called once', () => {
+    const env = load();
+    let closed = 0, connectionClosed = 0;
+    const webcom = env.connectWebcom('ws://host/ws', () => ++connectionClosed);
+    const ws = env.sockets[0];
+    webcom.onCTor = () => {
+        const chat = webcom.subscribe('chat');
+        chat.methods = {onclose: () => ++closed};
+    };
+    ws.open();
+    ws.receive([servicesCtor]);
+    ws.receive([{action: 'unsubscribed', params: {'0': 0}}]);
+    assert.equal(closed, 1);
+    assert.equal(0 in webcom.dispatcher, false);
+
+    ws.closedByServer(); // not called again for the closed subscription
+    assert.equal(closed, 1);
+    assert.equal(connectionClosed, 1);
+    assert.deepEqual(env.console, []);
+});

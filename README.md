@@ -92,8 +92,8 @@ cndlServices.removeController("chat");    // closes all subscriptions onto "chat
 
 ### Lifetime
 
-Views must not outlive their controller. `removeController(name)` closes every subscription onto that controller;
-after it returned the controller may be destroyed. Called from a method of one of that controller's own views (e.g. a
+Views must not outlive their controller. `removeController(name)` closes every subscription onto that controller
+(the browsers are told with `unsubscribed(id)`, their adapter's `methods.onclose` is called); after it returned the controller may be destroyed. Called from a method of one of that controller's own views (e.g. a
 "close this room" command), it would destroy the running view: it throws `std::logic_error` instead and changes
 nothing. Removing *other* controllers from within a view is fine. `CndlServices` must not outlive its `cndl::Server`.
 
@@ -142,7 +142,7 @@ webcom.onCTor = () => {                      // connection is ready
         __ctor: () => { chat.call.addText("hello"); },  // chat.call is ready
         init:   (list) => { ... },
         addMsg: (msg) => { ... },
-        onclose: () => { ... },              // connection closed
+        onclose: () => { ... },              // connection or subscription closed
         onerror: (text) => { ... },          // subscription or a call failed (default: console.error)
     };
     // later: chat.unsubscribe(); webcom.close();
@@ -152,7 +152,8 @@ webcom.onCTor = () => {                      // connection is ready
 `adapter.call.<name>(...)` exists for every method the view registered, once the view's `__ctor` arrived. Calls
 made before the websocket is open are sent once it opens. Once the connection is closing or closed, every
 `adapter.call.<name>(...)` throws an `Error`; `methods.onclose` of each adapter and the `onClose` callback passed to
-`connectWebcom` tell when that happens.
+`connectWebcom` tell when that happens. `methods.onclose` is also called when the server closes the subscription
+(e.g. `removeController`).
 
 ## Protocol
 
@@ -172,7 +173,7 @@ Every connection is a view onto the built-in `services` controller, which provid
 
 The server forwards everything a subscribed view sends as `msgToClient(id, [calls...])`. A failed `subscribe` is
 answered with `subscribeFailed(id, reason)` (the subscription does not exist), a failed `msgFromClient` with
-`callFailed(id, reason)`. The reason is the message of a `webcom::ClientError` (thrown by webcom for invalid requests,
+`callFailed(id, reason)`, a subscription closed by the server (`removeController`) with `unsubscribed(id)`. The reason is the message of a `webcom::ClientError` (thrown by webcom for invalid requests,
 view methods may throw it as well), other exceptions are reported as `"internal error"`. Every new view first sends
 the calls of its constructor (e.g. `init`) and then `__ctor(names)`, the sorted list of methods it accepts.
 

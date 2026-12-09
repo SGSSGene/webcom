@@ -76,7 +76,11 @@ public:
         return *iter->second;
     }
 
+    // Creates a view onto a registered controller.
+    // Holds subscriptionMutex, so a concurrent removeController can not destroy the controller meanwhile.
+    // The view is not tracked by removeController, it must be destroyed before its controller is removed.
     auto subscribe(std::string_view _serviceName, SendCB _send) -> std::unique_ptr<webcom::View> {
+        auto g = std::lock_guard{subscriptionMutex};
         return findController(_serviceName).makeView(std::move(_send));
     }
 };

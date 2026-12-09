@@ -129,7 +129,8 @@ and its views are destroyed. Browsers answer pings automatically. A `pingInterva
 ```
 
 ```js
-let webcom = connectWebcom("ws://" + window.location.host + "/ws", onClose);
+let scheme = window.location.protocol === "https:" ? "wss://" : "ws://"; // https pages need wss://
+let webcom = connectWebcom(scheme + window.location.host + "/ws", onClose);
 webcom.onCTor = () => {                      // connection is ready
     let chat = webcom.subscribe("chat");
     chat.methods = {                         // called by the server

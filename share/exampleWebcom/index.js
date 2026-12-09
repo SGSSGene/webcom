@@ -91,7 +91,9 @@ function connectReadAndWriteValue(adapter) {
 
 
 window.onload = function() {
-    let webcom = connectWebcom("ws://" + window.location.host + "/ws");
+    // wss:// for pages served via https (a https page may not open a ws:// connection)
+    let scheme = window.location.protocol === "https:" ? "wss://" : "ws://";
+    let webcom = connectWebcom(scheme + window.location.host + "/ws");
     webcom.onCTor = () => {
         connectReadValue(webcom.subscribe("readValue"));
         connectReadAndWriteValue(webcom.subscribe("readAndWriteValue"));

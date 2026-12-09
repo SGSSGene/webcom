@@ -56,6 +56,16 @@ struct View {
     using Callable = std::function<void(Json::Value)>;
     std::unordered_map<std::string, Callable> callablesFromClient;
 
+    // set once the list of methods was sent to the client (see init), it can not change anymore
+    bool methodsSent{false};
+
+    void requireMethodsNotSent(std::string const& _methodName) const {
+        if (methodsSent) {
+            throw std::logic_error{"method \"" + _methodName + "\" can only be (un)registered in the constructor of the view,"
+                                   " the client already got the list of methods"};
+        }
+    }
+
     // register right away, so the derived view's snapshot of the model can not miss updates
     View() {
         activeViews->insert(this);
@@ -70,7 +80,8 @@ struct View {
     auto operator=(View const&) -> View& = delete;
     auto operator=(View&&) -> View& = delete;
 
-    void init() const {
+    void init() {
+        methodsSent = true;
         auto names = std::vector<std::string_view>{};
         for (auto const& [key, cb] : callablesFromClient) {
             names.push_back(key);
@@ -84,6 +95,7 @@ struct View {
     // A return value of func is ignored (it is not sent to the client), answer with callBack instead.
     void registerMethod(std::string const& _methodName, auto func)
         requires (not std::is_member_function_pointer_v<decltype(func)>) {
+        requireMethodsNotSent(_methodName);
         auto [iter, inserted] = callablesFromClient.try_emplace(_methodName, [func](Json::Value _parameters) {
             using Params = typename signature_t<std::decay_t<decltype(func)>>::params_t;
             auto paramsAsTuple = detail::deserializeParams<Params>(_parameters);
@@ -98,6 +110,7 @@ struct View {
     template <typename Self, typename F>
         requires std::is_member_function_pointer_v<F>
     void registerMethod(this Self& self, std::string const& _methodName, F func) {
+        self.requireMethodsNotSent(_methodName);
         auto [iter, inserted] = self.callablesFromClient.try_emplace(_methodName, [&self, func](Json::Value _parameters) {
             using Params = typename signature_t<F>::params_t;
             auto paramsAsTuple = detail::deserializeParams<Params>(_parameters);
@@ -130,7 +143,9 @@ struct View {
         }
     }
     #endif
+    // e.g. to hide a method registered by registerAllMethods; only in the constructor of the view
     void removeMethod(std::string const& _methodName) {
+        requireMethodsNotSent(_methodName);
         callablesFromClient.erase(_methodName);
     }
 

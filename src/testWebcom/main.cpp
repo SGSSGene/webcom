@@ -285,6 +285,35 @@ TEST_CASE("registerMethod accepts different callable shapes", "[webcom][view]") 
     CHECK(log == std::vector<std::string>{"constRefa", "constFn1", "returns2", "nothrow3", "lambda4"});
 }
 
+namespace {
+struct Hiding {
+    struct View : webcom::View {
+        View(Hiding&) {
+            registerMethod("visible", &View::visible);
+            registerMethod("hidden",  &View::hidden);
+            removeMethod("hidden"); // allowed in the constructor
+        }
+        void visible() {}
+        void hidden() {}
+    };
+};
+}
+
+TEST_CASE("the methods can only change before the client got their list", "[webcom][view]") {
+    auto controller = webcom::Controller<Hiding>{};
+    auto inbox = Inbox{};
+    auto view = controller.makeView(inbox.sender());
+    CHECK(inbox.last()["action"] == "__ctor");
+    CHECK(inbox.last()["params"]["0"] == fon::json::serialize(std::vector<std::string>{"visible"}));
+    CHECK_THROWS_AS(view->dispatchSignalFromClient(clientCall("hidden")), webcom::ClientError);
+
+    auto& v = *controller;
+    CHECK_THROWS_AS(v.removeMethod("visible"), std::logic_error);
+    CHECK_THROWS_AS(v.registerMethod("later", &Hiding::View::hidden), std::logic_error);
+    CHECK_THROWS_AS(v.registerMethod("lambda", [] {}), std::logic_error);
+    view->dispatchSignalFromClient(clientCall("visible")); // unchanged
+}
+
 TEST_CASE("services: ping, subscribe and unsubscribe", "[webcom][services]") {
     auto services = webcom::Services{};
     auto chat = webcom::Controller<Chat>{};

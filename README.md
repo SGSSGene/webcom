@@ -57,6 +57,8 @@ struct Chat : channel::value_mutex<std::vector<std::string>> {
   lambdas and other callables), via a `static constexpr void reflect(auto& visitor)` that calls
   `visitor(name, &View::method)`, or, with `WEBCOM_USE_REFLECTION`, all plain member functions at once with
   `registerAllMethods()`. Their return values are ignored, the browser gets nothing back: answer with `callBack`.
+  The browser gets the list of methods once, after the view's constructor: `registerMethod` and `removeMethod` (e.g.
+  to hide a method of `registerAllMethods()`) can only be used in the constructor, later they throw `std::logic_error`.
 - Browser methods are called with `callBack` (this connection), `callAll` (all connections), `callOthers` (all but
   this one) or several at once with `bulkCall().add(...).add(...).sendAll()`.
 - Parameters are converted with [fon](https://github.com/SGSSGene/flattensObjectsNeatly). Calls with the wrong

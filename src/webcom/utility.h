@@ -74,13 +74,13 @@ auto deserializeParams(Json::Value const& _parameters) -> Params {
     }
 }
 
-// Converts a json object into a call
-auto callMethod(auto _func, Json::Value _parameters) {
-    using Params = typename signature_t<std::decay_t<decltype(_func)>>::params_t;
+// Converts the parameters sent by a client into the parameters of the callable type 'F'
+// (see signature_t) and calls _call with them
+template <typename F>
+void callMethod(Json::Value const& _parameters, auto const& _call) {
+    using Params = typename signature_t<F>::params_t;
     auto paramsAsTuple = deserializeParams<Params>(_parameters);
-    std::apply([&](auto&&... params) {
-        _func(std::forward<decltype(params)>(params)...);
-    }, paramsAsTuple);
+    std::apply(_call, paramsAsTuple);
 }
 
 }

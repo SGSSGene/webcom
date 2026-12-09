@@ -97,11 +97,7 @@ struct View {
         requires (not std::is_member_function_pointer_v<decltype(func)>) {
         requireMethodsNotSent(_methodName);
         auto [iter, inserted] = callablesFromClient.try_emplace(_methodName, [func](Json::Value _parameters) {
-            using Params = typename signature_t<std::decay_t<decltype(func)>>::params_t;
-            auto paramsAsTuple = detail::deserializeParams<Params>(_parameters);
-            std::apply([&](auto&&... params) {
-                func(std::forward<decltype(params)>(params)...);
-            }, paramsAsTuple);
+            detail::callMethod<decltype(func)>(_parameters, func);
         });
         if (not inserted) {
             throw std::logic_error{"method \"" + _methodName + "\" registered twice"};
@@ -112,11 +108,9 @@ struct View {
     void registerMethod(this Self& self, std::string const& _methodName, F func) {
         self.requireMethodsNotSent(_methodName);
         auto [iter, inserted] = self.callablesFromClient.try_emplace(_methodName, [&self, func](Json::Value _parameters) {
-            using Params = typename signature_t<F>::params_t;
-            auto paramsAsTuple = detail::deserializeParams<Params>(_parameters);
-            std::apply([&](auto&&... params) {
+            detail::callMethod<F>(_parameters, [&](auto&&... params) {
                 std::invoke(func, self, std::forward<decltype(params)>(params)...);
-            }, paramsAsTuple);
+            });
         });
         if (not inserted) {
             throw std::logic_error{"method \"" + _methodName + "\" registered twice"};

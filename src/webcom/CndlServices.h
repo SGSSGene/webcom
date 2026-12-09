@@ -40,14 +40,15 @@ inline bool parseJson(std::string_view _text, Json::Value& _node) {
 }
 
 
-struct WebSocketHandler : cndl::WebsocketHandler {
+struct WebSocketHandler : cndl::WebsocketHandler, std::enable_shared_from_this<WebSocketHandler> {
     using UserData = std::unique_ptr<View>;
 
     using Websocket = cndl::Websocket;
     using Request   = cndl::Request;
     std::unordered_map<Websocket*, UserData> cndlUserData;
-    Services& services;
-    std::mutex mutex;
+    Services* services; // nullptr once the owning CndlServices is destroyed (see detach)
+    // recursive: detach closes the websockets while holding it, which calls onClose
+    std::recursive_mutex mutex;
 
     // origins (e.g. "https://example.com") that may connect besides same-origin pages
     std::vector<std::string> allowedOrigins;
@@ -60,8 +61,24 @@ struct WebSocketHandler : cndl::WebsocketHandler {
     std::chrono::milliseconds pingTimeout{5'000};
 
     WebSocketHandler(Services& _services)
-        : services {_services}
+        : services {&_services}
     {}
+
+    // Called when the owning CndlServices is destroyed: closes all websockets and destroys their views.
+    // The websockets own this handler (see onOpen), it stays alive until the last one is gone.
+    void detach() {
+        auto g = std::lock_guard{mutex};
+        services = nullptr;
+        auto sockets = std::vector<Websocket*>{};
+        for (auto const& [ws, view] : cndlUserData) {
+            sockets.push_back(ws);
+        }
+        for (auto ws : sockets) {
+            // still alive: its onClose (which needs 'mutex') has not returned yet
+            ws->close(Websocket::CloseCode::going_away, "server shutting down");
+        }
+        cndlUserData.clear(); // views whose onClose is still pending on another thread
+    }
 
     // Rejects websocket upgrades from foreign web pages (cross-site websocket hijacking).
     // Browsers always send 'Origin'; a request without it comes from a non-browser client.
@@ -90,9 +107,17 @@ struct WebSocketHandler : cndl::WebsocketHandler {
     }
 
     void onOpen([[maybe_unused]] Request const& request, Websocket& ws) {
+        // the websocket keeps this handler alive, also after the CndlServices is gone
+        ws.setHandler(std::shared_ptr<cndl::WebsocketHandler>{shared_from_this()});
         {
-            auto g = std::lock_guard{mutex};
-            auto view = services.subscribe("services", [&ws](Json::Value node) {
+            auto g = std::unique_lock{mutex};
+            if (not services) {
+                // the upgrade raced with the destruction of the CndlServices
+                g.unlock();
+                ws.close(Websocket::CloseCode::going_away, "server shutting down");
+                return;
+            }
+            auto view = services->subscribe("services", [&ws](Json::Value node) {
                 auto msg = toJsonString(node);
                 ws.send(msg);
             });
@@ -142,7 +167,9 @@ struct WebSocketHandler : cndl::WebsocketHandler {
 
 struct CndlServices : Services {
     cndl::Dispatcher& dispatcher;
-    WebSocketHandler handler{*this};
+    // shared with the open websockets, which may still call it after this object is gone
+    std::shared_ptr<WebSocketHandler> handlerOwner = std::make_shared<WebSocketHandler>(*this);
+    WebSocketHandler& handler{*handlerOwner};
     cndl::WSRoute<WebSocketHandler> wsroute;
 
     // _cndlServer must outlive this object
@@ -156,6 +183,7 @@ struct CndlServices : Services {
     ~CndlServices() {
         // cndl::WSRoute does not deregister itself
         dispatcher.removeRoute(wsroute);
+        handler.detach();
     }
 };
 

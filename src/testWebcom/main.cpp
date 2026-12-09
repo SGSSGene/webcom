@@ -749,3 +749,35 @@ TEST_CASE("websocket layer", "[webcom][cndl]") {
     }
     CHECK(openConnections() == 0);
 }
+
+TEST_CASE("CndlServices destroyed with open connections", "[webcom][cndl]") {
+    using namespace std::chrono_literals;
+    auto epoll  = simplyfile::Epoll{};
+    auto server = cndl::Server{epoll};
+    auto port   = freePort();
+    for (auto const& host : simplyfile::getHosts("127.0.0.1", std::to_string(port))) {
+        server.listen(host);
+    }
+    auto worker = std::jthread{[&](std::stop_token _stop) {
+        while (not _stop.stop_requested()) {
+            epoll.work(1, 20);
+        }
+    }};
+    auto client   = WsClient{port, std::nullopt};
+    auto services = std::make_unique<webcom::CndlServices>(server, "/ws");
+    auto client2  = WsClient{port, std::nullopt};
+    REQUIRE(client2.upgraded());
+    REQUIRE(client2.waitForText("__ctor"));
+    CHECK_FALSE(client.upgraded()); // connected before the route existed
+
+    services.reset();
+    // data that arrives after the close must not reach the destroyed CndlServices
+    client2.sendText(R"({"action": "ping", "params": {}})");
+    auto closeFrame = std::optional<std::pair<int, std::string>>{};
+    do {
+        closeFrame = client2.readFrame(2000);
+    } while (closeFrame and closeFrame->first != 0x8);
+    REQUIRE(closeFrame);
+    CHECK(closeFrame->second.substr(0, 2) == std::string{"\x03\xe9"}); // 1001 going away
+    std::this_thread::sleep_for(100ms);
+}

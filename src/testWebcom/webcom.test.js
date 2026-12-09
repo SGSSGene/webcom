@@ -236,3 +236,17 @@ test('the server can only call own methods, not prototype members or local handl
     assert.equal(env.console.length, 6);
     assert.ok(env.console.every(([level, text]) => level === 'warn' && text.startsWith('webcom: server called unknown method')));
 });
+
+test('subscribe before the connection is ready gives a clear error', () => {
+    const env = load();
+    const webcom = env.connectWebcom('ws://host/ws');
+    assert.throws(() => webcom.subscribe('chat'), /before the connection is ready, subscribe in onCTor/);
+    assert.equal(Object.keys(webcom.dispatcher).length, 0);
+
+    // nothing was registered, the first real subscription gets id 0
+    const ws = env.sockets[0];
+    ws.open();
+    ws.receive([servicesCtor]);
+    webcom.subscribe('chat');
+    assert.deepEqual(ws.sent.at(-1), {action: 'subscribe', params: {'0': 0, '1': 'chat'}});
+});

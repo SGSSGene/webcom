@@ -89,6 +89,9 @@ let connectWebcom = function(url, _onClose) {
         }
     };
     rObj.subscribe = function(serviceName) {
+        if (rObj.call === undefined) {
+            throw new Error("webcom: can not subscribe to '" + serviceName + "' before the connection is ready, subscribe in onCTor");
+        }
         let adapter = {methods: {}};
         adapter.__ctor = function(methodNames) {
             register__ctor(adapter, methodNames, function(n, params) {

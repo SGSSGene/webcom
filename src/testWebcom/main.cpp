@@ -782,3 +782,27 @@ TEST_CASE("CndlServices destroyed with open connections", "[webcom][cndl]") {
     CHECK(closeFrame->second.substr(0, 2) == std::string{"\x03\xe9"}); // 1001 going away
     std::this_thread::sleep_for(100ms);
 }
+
+TEST_CASE("a connection that can not be opened is closed properly", "[webcom][cndl]") {
+    using namespace std::chrono_literals;
+    auto epoll  = simplyfile::Epoll{};
+    auto server = cndl::Server{epoll};
+    auto port   = freePort();
+    for (auto const& host : simplyfile::getHosts("127.0.0.1", std::to_string(port))) {
+        server.listen(host);
+    }
+    auto services = webcom::CndlServices{server, "/ws"};
+    services.removeController("services"); // every new connection fails to subscribe to it
+    auto worker = std::jthread{[&](std::stop_token _stop) {
+        while (not _stop.stop_requested()) {
+            epoll.work(1, 20);
+        }
+    }};
+
+    auto client = WsClient{port, std::nullopt};
+    REQUIRE(client.upgraded());
+    auto frame = client.readFrame(2000);
+    REQUIRE(frame);
+    CHECK(frame->first == 0x8);                                   // a websocket close, not an http response
+    CHECK(frame->second.substr(0, 2) == std::string{"\x03\xf3"}); // 1011 unexpected error
+}

@@ -117,11 +117,19 @@ struct WebSocketHandler : cndl::WebsocketHandler, std::enable_shared_from_this<W
                 ws.close(Websocket::CloseCode::going_away, "server shutting down");
                 return;
             }
-            auto view = services->subscribe("services", [&ws](Json::Value node) {
-                auto msg = toJsonString(node);
-                ws.send(msg);
-            });
-            cndlUserData.try_emplace(&ws, std::move(view));
+            try {
+                auto view = services->subscribe("services", [&ws](Json::Value node) {
+                    auto msg = toJsonString(node);
+                    ws.send(msg);
+                });
+                cndlUserData.try_emplace(&ws, std::move(view));
+            } catch (std::exception const& e) {
+                // e.g. "services" was removed; cndl would answer with http after the upgrade, close properly instead
+                fmt::print("could not open connection: {}\n", e.what());
+                g.unlock(); // close calls onClose, which takes 'mutex'
+                ws.close(Websocket::CloseCode::unexpected_error, "internal server error");
+                return;
+            }
         }
         // not under 'mutex': cndl's ping timeout holds its own lock while calling onClose (which takes 'mutex')
         if (pingInterval.count() > 0) {

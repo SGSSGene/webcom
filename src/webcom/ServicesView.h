@@ -102,6 +102,7 @@ inline void Services::removeController(std::string_view _key) {
             }
         }
         list->erase(iter);
+        --controller->registrations;
     }
     // destroyed after the loop, a closed view may itself be a ServicesView (changing servicesViews)
     auto closed = std::vector<std::unique_ptr<webcom::View>>{};

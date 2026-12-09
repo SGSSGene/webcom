@@ -4,7 +4,11 @@
 
 #include "View.h"
 
+#include <atomic>
 #include <channel/value_mutex.h>
+#include <cstdio>
+#include <exception>
+#include <fmt/format.h>
 #include <fon/json.h>
 #include <fon/std/all.h>
 #include <string_view>
@@ -15,6 +19,9 @@ namespace webcom {
 struct View;
 
 struct ControllerBase {
+    // number of registrations at Services (see Services::registerController/removeController)
+    std::atomic<size_t> registrations{0};
+
     virtual auto makeView(std::function<void(Json::Value)>) -> std::unique_ptr<View> = 0;
     virtual ~ControllerBase() = default;
 };
@@ -41,6 +48,17 @@ public:
     Controller(Args &&... _args)
         : model{std::forward<Args>(_args)...}
     {}
+
+    // A controller still registered at a Services or with open views would leave them dangling:
+    // fail loudly instead of a later use-after-free.
+    ~Controller() override {
+        auto openViews = activeViews->size() - 1; // without the internal 'view'
+        if (registrations != 0 or openViews != 0) {
+            fmt::print(stderr, "webcom: Controller destroyed while still registered ({} registrations) or with {} open views,"
+                               " call Services::removeController first\n", registrations.load(), openViews);
+            std::terminate();
+        }
+    }
 
     auto makeView(std::function<void(Json::Value)> _sendData) -> std::unique_ptr<View> override {
         return makeViewT(std::move(_sendData));

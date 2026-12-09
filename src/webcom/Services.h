@@ -60,10 +60,19 @@ public:
         if (not list->try_emplace(std::string{_key}, &controller).second) {
             throw std::logic_error{fmt::format("controller \"{}\" registered twice", _key)};
         }
+        ++controller.registrations;
     }
 
     Services() {
         registerController("services", controller);
+    }
+
+    // the controllers are not referenced anymore
+    ~Services() {
+        auto [guard, list] = *controllerList;
+        for (auto const& [key, controller] : *list) {
+            --controller->registrations;
+        }
     }
 
     auto findController(std::string_view _serviceName) -> ControllerBase& {

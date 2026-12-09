@@ -96,4 +96,5 @@ R"([{"action":"msgToClient","params":{"0":0,"1":[{"action":"addMsg","params":{"0
     if (!expectedMessagesToBeSend.empty()) {
         throw std::runtime_error("didn't send all expected messages");
     }
+    services.removeController("chat");
 }

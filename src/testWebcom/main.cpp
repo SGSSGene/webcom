@@ -135,6 +135,7 @@ R"([{"action":"msgToClient","params":{"0":0,"1":[{"action":"addMsg","params":{"0
     }
 
     CHECK(expectedMessagesToBeSend.empty());
+    services.removeController("chat");
 }
 
 namespace {

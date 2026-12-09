@@ -5,6 +5,7 @@
 #include "View.h"
 
 #include <atomic>
+#include <concepts>
 #include <channel/value_mutex.h>
 #include <cstdio>
 #include <exception>
@@ -45,9 +46,18 @@ public:
     // Construction of the controller and
     // the underlying model
     template <typename ...Args>
+        // as 'model' is initialized (braces allow aggregates; a reference model binds to its argument)
+        requires (std::is_reference_v<TModel> and std::constructible_from<TModel, Args...>)
+              or requires (Args&&... _args) { TModel{std::forward<Args>(_args)...}; }
     Controller(Args &&... _args)
         : model{std::forward<Args>(_args)...}
     {}
+
+    // the views refer to the controller (its list of views), it can not be copied or moved
+    Controller(Controller const&) = delete;
+    Controller(Controller&&) = delete;
+    auto operator=(Controller const&) -> Controller& = delete;
+    auto operator=(Controller&&) -> Controller& = delete;
 
     // A controller still registered at a Services or with open views would leave them dangling:
     // fail loudly instead of a later use-after-free.

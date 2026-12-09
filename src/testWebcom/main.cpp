@@ -9,11 +9,7 @@
 #include <webcom/webcom.h>
 
 // compact single line json, as sent to the client
-static auto toJsonString(Json::Value const& _node) -> std::string {
-    auto builder = Json::StreamWriterBuilder{};
-    builder["indentation"] = "";
-    return Json::writeString(builder, _node);
-}
+using webcom::detail::toJsonString;
 #include <webcom/widget/all.h>
 
 #include <simplyfile/Epoll.h>
@@ -441,7 +437,7 @@ TEST_CASE("removeController closes its subscriptions", "[webcom][services]") {
 }
 
 TEST_CASE("origins are normalized", "[webcom][cndl]") {
-    using webcom::details::normalizeOrigin;
+    using webcom::detail::normalizeOrigin;
     CHECK(normalizeOrigin("HTTP://Example.COM") == "http://example.com");
     CHECK(normalizeOrigin("http://example.com:80") == "http://example.com");
     CHECK(normalizeOrigin("https://example.com:443") == "https://example.com");
@@ -451,7 +447,7 @@ TEST_CASE("origins are normalized", "[webcom][cndl]") {
 }
 
 TEST_CASE("client controlled text is escaped for logging", "[webcom][cndl]") {
-    using webcom::details::escapeForLog;
+    using webcom::detail::escapeForLog;
     CHECK(escapeForLog("plain text") == "plain text");
     CHECK(escapeForLog("a\nb\r\x1b\"\\") == R"(a\x0ab\x0d\x1b\x22\x5c)");
     CHECK(escapeForLog("\xc3\xa4") == R"(\xc3\xa4)");
@@ -463,7 +459,7 @@ TEST_CASE("parameter types are checked strictly", "[webcom][params]") {
     auto params = [](std::string_view _value) {
         auto text = "{\"0\":" + std::string{_value} + "}";
         auto node = Json::Value{};
-        REQUIRE(webcom::details::parseJson(text, node));
+        REQUIRE(webcom::detail::parseJson(text, node));
         return node;
     };
     using webcom::detail::deserializeParams;

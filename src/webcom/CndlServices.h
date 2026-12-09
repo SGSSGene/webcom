@@ -26,7 +26,7 @@
 #include <vector>
 
 namespace webcom {
-namespace details {
+namespace detail {
 
 // compact single line json
 inline auto toJsonString(Json::Value const& _node) -> std::string {
@@ -266,5 +266,5 @@ struct CndlServices : Services {
 };
 
 }
-using CndlServices = details::CndlServices;
+using CndlServices = detail::CndlServices;
 }

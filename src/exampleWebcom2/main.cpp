@@ -51,13 +51,13 @@ int main() {
 
     // the connection of one client, its messages are printed instead of being sent over a websocket
     auto connection = services.subscribe("services", [](Json::Value _msg) {
-        fmt::print("server -> client: {}\n", webcom::details::toJsonString(_msg));
+        fmt::print("server -> client: {}\n", webcom::detail::toJsonString(_msg));
     });
     // a message arriving from the client
     auto receive = [&](std::string_view _json) {
         fmt::print("client -> server: {}\n", _json);
         auto msg = Json::Value{};
-        webcom::details::parseJson(_json, msg);
+        webcom::detail::parseJson(_json, msg);
         connection->dispatchSignalFromClient(msg);
     };
 

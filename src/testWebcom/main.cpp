@@ -541,6 +541,16 @@ TEST_CASE("parameter types are checked strictly", "[webcom][params]") {
         CHECK(std::get<0>(deserializeParams<P>(params("3"))) == 3);
         CHECK_THROWS(deserializeParams<P>(params("-1")));
     }
+    SECTION("small integer") {
+        using P = std::tuple<int8_t>;
+        CHECK(std::get<0>(deserializeParams<P>(params("-128"))) == -128);
+        CHECK_THROWS(deserializeParams<P>(params("300"))); // out of range
+    }
+    SECTION("nested values") {
+        using P = std::tuple<std::vector<int>>;
+        CHECK(std::get<0>(deserializeParams<P>(params("[1, 2]"))) == std::vector{1, 2});
+        CHECK_THROWS(deserializeParams<P>(params("[1, \"2\"]")));
+    }
 }
 
 #ifdef WEBCOM_USE_REFLECTION

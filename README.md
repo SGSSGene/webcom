@@ -67,7 +67,8 @@ struct Chat : channel::value_mutex<std::vector<std::string>> {
   the model, so e.g. `addMsg` can arrive before `init`. Change the model and send under its lock (as `addText` above)
   and let the browser's `init` replace what it shows: then nothing is missed or shown twice.
 - Parameters are converted with [fon](https://github.com/SGSSGene/flattensObjectsNeatly). Calls with the wrong
-  number of parameters or wrong scalar types (`bool`, integers, floating point, `std::string`) are rejected.
+  number of parameters or values of the wrong type (also inside containers and structs, and integers out of range)
+  are rejected.
 
 A `webcom::Controller<Model>` owns the model and creates the views; `CndlServices` publishes controllers under a name
 on a websocket route:

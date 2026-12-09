@@ -1,13 +1,11 @@
 // SPDX-FileCopyrightText: 2024 Simon Gene Gottlieb
 // SPDX-License-Identifier: CC0-1.0
 function initChat(adapter) {
-    let obj = {};
-
     let msgsTag  = document.getElementById("msgs");
 
     let inputTag  = document.getElementById("input");
     inputTag.onkeyup =  function(event) {
-        if (event.keyCode === 13) {
+        if (event.key === "Enter") {
             event.preventDefault();
             if (inputTag.value == "exit") {
                 adapter.unsubscribe();
@@ -17,7 +15,7 @@ function initChat(adapter) {
             inputTag.value = "";
         }
     };
-    obj.onAddMessage = function(msg) {
+    let onAddMessage = function(msg) {
         let tag = document.createElement("div");
         tag.textContent = msg;
         msgsTag.appendChild(tag);
@@ -28,16 +26,14 @@ function initChat(adapter) {
         init: function(list) {
             if (list) {
                 for (let entry of list) {
-                    obj.onAddMessage(entry);
+                    onAddMessage(entry);
                 }
             }
         },
         addMsg: function(msg) {
-            obj.onAddMessage(msg);
+            onAddMessage(msg);
         }
     };
-
-    return obj;
 }
 
 function connectReadValue(adapter) {
@@ -62,7 +58,7 @@ function connectReadAndWriteValue(adapter) {
         tagInput.setCustomValidity("");
     };
     tagInput.onkeyup =  function(event) {
-        if (event.keyCode === 13) {
+        if (event.key === "Enter") {
             event.preventDefault();
             // the server expects a non-negative whole number (size_t), anything else would be rejected
             let text  = tagInput.value.trim();
@@ -98,6 +94,6 @@ window.onload = function() {
         connectReadValue(webcom.subscribe("readValue"));
         connectReadAndWriteValue(webcom.subscribe("readAndWriteValue"));
 
-        let chat = initChat(webcom.subscribe("chat"));
+        initChat(webcom.subscribe("chat"));
     };
 }

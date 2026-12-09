@@ -90,6 +90,12 @@ after it returned the controller may be destroyed. Called from a method of one o
 "close this room" command), it would destroy the running view: it throws `std::logic_error` instead and changes
 nothing. Removing *other* controllers from within a view is fine. `CndlServices` must not outlive its `cndl::Server`.
 
+### Settings
+
+The settings `cndlServices.handler.allowedOrigins`, `allowedHosts`, `pingInterval`, `pingTimeout`, `log` and
+`cndlServices.maxSubscriptions` are plain members read without synchronisation: set them before the thread running
+`epoll.work()` starts (or from that thread), not while connections are being handled.
+
 ### Origin check
 
 Websocket upgrades from foreign web pages are rejected (cross-site websocket hijacking): a browser request is

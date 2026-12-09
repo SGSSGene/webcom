@@ -48,8 +48,8 @@ private:
     channel::value_mutex<std::unordered_map<std::string, ControllerBase*, StringHash, std::equal_to<>>> controllerList;
 
 public:
-    // maximum number of subscriptions of one connection (nested "services" subscriptions included),
-    // to be set before clients connect
+    // maximum number of subscriptions of one connection (nested "services" subscriptions included);
+    // read without synchronisation, set it before clients are served (see WebSocketHandler's settings)
     size_t maxSubscriptions{1000};
 
     // Removes the controller and closes all subscriptions onto it,

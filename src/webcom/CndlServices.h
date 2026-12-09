@@ -79,6 +79,10 @@ struct WebSocketHandler : cndl::WebsocketHandler, std::enable_shared_from_this<W
     // recursive: detach closes the websockets while holding it, which calls onClose
     std::recursive_mutex mutex;
 
+    // Settings (allowedOrigins, allowedHosts, pingInterval, pingTimeout, log):
+    // they are read without synchronisation on the thread running the epoll loop, set them before that
+    // thread starts (or from that thread); changing them while connections are handled is a data race.
+
     // origins (e.g. "https://example.com") that may connect besides same-origin pages
     std::vector<std::string> allowedOrigins;
 

@@ -27,6 +27,7 @@ static auto toJsonString(Json::Value const& _node) -> std::string {
 
 #include <atomic>
 #include <chrono>
+#include <mutex>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -400,6 +401,14 @@ TEST_CASE("removeController closes its subscriptions", "[webcom][services]") {
     services.removeController("other");
 }
 
+TEST_CASE("client controlled text is escaped for logging", "[webcom][cndl]") {
+    using webcom::details::escapeForLog;
+    CHECK(escapeForLog("plain text") == "plain text");
+    CHECK(escapeForLog("a\nb\r\x1b\"\\") == R"(a\x0ab\x0d\x1b\x22\x5c)");
+    CHECK(escapeForLog("\xc3\xa4") == R"(\xc3\xa4)");
+    CHECK(escapeForLog(std::string(500, 'x')) == std::string(200, 'x') + "... (500 bytes)");
+}
+
 TEST_CASE("parameter types are checked strictly", "[webcom][params]") {
     // parameters as a client would send them
     auto params = [](std::string_view _value) {
@@ -704,6 +713,16 @@ TEST_CASE("websocket layer", "[webcom][cndl]") {
     services.handler.allowedOrigins = {"http://allowed.example"};
     services.handler.pingInterval   = 300ms;
     services.handler.pingTimeout    = 100ms;
+    auto logMutex = std::mutex{};
+    auto logLines = std::vector<std::string>{};
+    services.handler.log = [&](std::string_view _line) {
+        auto g = std::lock_guard{logMutex};
+        logLines.emplace_back(_line);
+    };
+    auto logged = [&](std::string_view _text) {
+        auto g = std::lock_guard{logMutex};
+        return std::ranges::any_of(logLines, [&](auto const& l) { return l.find(_text) != std::string::npos; });
+    };
 
     auto openConnections = [&] {
         auto g = std::lock_guard{services.handler.mutex};
@@ -741,6 +760,13 @@ TEST_CASE("websocket layer", "[webcom][cndl]") {
         CHECK(client.waitForText(R"("action":"init")"));
         client.sendText(R"({"action": "ping", "params": {}})");
         CHECK(client.waitForText(R"("action":"pong")"));
+
+        // dropped messages go to the log, client controlled text escaped
+        client.sendText("evil\n\x1b[31mline");
+        client.sendText(R"({"action": "ping", "params": {}})");
+        CHECK(client.waitForText(R"("action":"pong")"));
+        CHECK(logged(R"(dropped message "not json")"));
+        CHECK(logged(R"(dropped message "evil\x0a\x1b[31mline")"));
     }
 
     SECTION("connections that do not answer pings are closed") {

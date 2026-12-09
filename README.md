@@ -97,6 +97,12 @@ accepted if its `Origin` matches the `Host` the page was served from, or if it i
 `cndlServices.handler.allowedOrigins` (e.g. `"https://example.com"`). Requests without `Origin` (non-browser clients)
 are accepted.
 
+### Logging
+
+Connection events and dropped client messages are passed to `cndlServices.handler.log` (a
+`std::function<void(std::string_view)>`, default: print to stderr); client controlled text is escaped and truncated.
+Set it to an empty function to disable logging.
+
 ### Dead connections
 
 Every connection is pinged (websocket ping) every `cndlServices.handler.pingInterval` (default 10 s). A connection

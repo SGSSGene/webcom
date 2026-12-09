@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <regex>
@@ -39,6 +40,22 @@ inline bool parseJson(std::string_view _text, Json::Value& _node) {
     return reader->parse(_text.data(), _text.data() + _text.size(), &_node, nullptr);
 }
 
+// Makes client controlled text safe to log: non printable characters (newlines, terminal escape
+// sequences, ...), quotes and backslashes are escaped, long texts are truncated.
+inline auto escapeForLog(std::string_view _text, size_t _maxLength = 200) -> std::string {
+    auto r = std::string{};
+    for (unsigned char c : _text.substr(0, _maxLength)) {
+        if (c >= 0x20 and c < 0x7f and c != '"' and c != '\\') {
+            r += static_cast<char>(c);
+        } else {
+            r += fmt::format("\\x{:02x}", c);
+        }
+    }
+    if (_text.size() > _maxLength) {
+        r += fmt::format("... ({} bytes)", _text.size());
+    }
+    return r;
+}
 
 struct WebSocketHandler : cndl::WebsocketHandler, std::enable_shared_from_this<WebSocketHandler> {
     using UserData = std::unique_ptr<View>;
@@ -59,6 +76,18 @@ struct WebSocketHandler : cndl::WebsocketHandler, std::enable_shared_from_this<W
     // (it is capped to half the interval).
     std::chrono::milliseconds pingInterval{10'000};
     std::chrono::milliseconds pingTimeout{5'000};
+
+    // receives connection events and dropped client messages (client controlled text is escaped);
+    // set to an empty function to disable logging
+    std::function<void(std::string_view)> log = [](std::string_view _msg) {
+        fmt::print(stderr, "webcom: {}\n", _msg);
+    };
+
+    void logLine(std::string_view _msg) const {
+        if (log) {
+            log(_msg);
+        }
+    }
 
     WebSocketHandler(Services& _services)
         : services {&_services}
@@ -125,7 +154,7 @@ struct WebSocketHandler : cndl::WebsocketHandler, std::enable_shared_from_this<W
                 cndlUserData.try_emplace(&ws, std::move(view));
             } catch (std::exception const& e) {
                 // e.g. "services" was removed; cndl would answer with http after the upgrade, close properly instead
-                fmt::print("could not open connection: {}\n", e.what());
+                logLine(fmt::format("could not open connection: {}", escapeForLog(e.what())));
                 g.unlock(); // close calls onClose, which takes 'mutex'
                 ws.close(Websocket::CloseCode::unexpected_error, "internal server error");
                 return;
@@ -135,7 +164,7 @@ struct WebSocketHandler : cndl::WebsocketHandler, std::enable_shared_from_this<W
         if (pingInterval.count() > 0) {
             ws.setAutoPing(pingInterval, std::min(pingTimeout, pingInterval / 2));
         }
-        fmt::print("new connection\n");
+        logLine("new connection");
     }
 
     void onMessage([[maybe_unused]] Websocket& ws, [[maybe_unused]] AnyMessage msg) override {
@@ -156,9 +185,9 @@ struct WebSocketHandler : cndl::WebsocketHandler, std::enable_shared_from_this<W
                 userData->dispatchSignalFromClient(node);
             } catch (std::exception const& e) {
                 // a faulty client message must not take down the server, drop it
-                fmt::print("exception when reading: \"{}\": {}\n", message, e.what());
+                logLine(fmt::format("dropped message \"{}\": {}", escapeForLog(message), escapeForLog(e.what())));
             } catch (...) {
-                fmt::print("exception when reading: \"{}\"\n", message);
+                logLine(fmt::format("dropped message \"{}\"", escapeForLog(message)));
             }
         }
     }
@@ -166,7 +195,7 @@ struct WebSocketHandler : cndl::WebsocketHandler, std::enable_shared_from_this<W
 
     void onClose(Websocket& ws) override {
         auto g = std::lock_guard{mutex};
-        fmt::print("close connection\n");
+        logLine("close connection");
         cndlUserData.erase(&ws);
     }
 

@@ -60,7 +60,10 @@ struct Chat : channel::value_mutex<std::vector<std::string>> {
         }
 
         void addText(std::string str) {
-            chat->push_back(str);
+            // stored and sent under one lock: all clients get the messages in the stored order,
+            // and a new client's 'init' contains exactly the messages sent before it
+            auto [g, list] = *chat;
+            list->push_back(str);
             // call 'addMsg' of all clients
             callAll("addMsg", str);
         }

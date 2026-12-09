@@ -46,7 +46,8 @@ struct Chat : channel::value_mutex<std::vector<std::string>> {
         }
 
         void addText(std::string str) {
-            chat->push_back(str);
+            auto [g, list] = *chat;                     // store and send under one lock
+            list->push_back(str);
             callAll("addMsg", str);                     // all browsers
         }
     };
@@ -61,6 +62,9 @@ struct Chat : channel::value_mutex<std::vector<std::string>> {
   to hide a method of `registerAllMethods()`) can only be used in the constructor, later they throw `std::logic_error`.
 - Browser methods are called with `callBack` (this connection), `callAll` (all connections), `callOthers` (all but
   this one) or several at once with `bulkCall().add(...).add(...).sendAll()`.
+- A view receives `callAll`/`callOthers` from the moment it is created, before its constructor took the snapshot of
+  the model, so e.g. `addMsg` can arrive before `init`. Change the model and send under its lock (as `addText` above)
+  and let the browser's `init` replace what it shows: then nothing is missed or shown twice.
 - Parameters are converted with [fon](https://github.com/SGSSGene/flattensObjectsNeatly). Calls with the wrong
   number of parameters or wrong scalar types (`bool`, integers, floating point, `std::string`) are rejected.
 

@@ -24,6 +24,8 @@ function initChat(adapter) {
     // methods that are called by the server
     adapter.methods = {
         init: function(list) {
+            // replaces what is shown: messages that arrived before 'init' are part of 'list'
+            msgsTag.replaceChildren();
             if (list) {
                 for (let entry of list) {
                     onAddMessage(entry);

@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <map>
 #include <simplyfile/Epoll.h>
 #include <simplyfile/socket/Host.h>
 #include <sstream>
@@ -33,20 +34,24 @@ inline auto serveFile(std::filesystem::path const& _base, std::string_view _rela
     std::stringstream buffer;
     buffer << ifs.rdbuf();
 
+    // unknown types are served as plain bytes, never as html
+    static auto const contentTypes = std::map<std::string, std::string, std::less<>>{
+        {".html", "text/html; charset=utf-8"},
+        {".css",  "text/css; charset=utf-8"},
+        {".js",   "text/javascript; charset=utf-8"},
+        {".json", "application/json"},
+        {".svg",  "image/svg+xml"},
+        {".png",  "image/png"},
+        {".jpg",  "image/jpeg"},
+        {".ico",  "image/x-icon"},
+    };
+    auto type = contentTypes.find(file.extension().string());
+
     auto response = cndl::Response{buffer.str()};
-    if (file.extension() == ".css") {
-        response.fields.emplace("Content-Type", "text/css; charset=utf-8");
-        return response;
-    } else if (file.extension() == ".js") {
-        response.fields.emplace("Content-Type", "text/javascript; charset=utf-8");
-        return response;
-    } else if (file.extension() == ".png") {
-        response.fields.emplace("Content-Type", "image/png");
-        return response;
-    } else {
-        response.fields.emplace("Content-Type", "text/html; charset=utf-8");
-        return response;
-    }
+    response.fields.erase("Content-Type"); // cndl::Response sets text/html by default
+    response.fields.emplace("Content-Type", type != contentTypes.end() ? type->second : "application/octet-stream");
+    response.fields.emplace("X-Content-Type-Options", "nosniff"); // browsers must not guess another type
+    return response;
 };
 
 struct Server {

@@ -223,3 +223,16 @@ test('several calls in one top-level message are all dispatched', () => {
     ws.receive([{action: 'pong', params: {}}, {action: 'pong', params: {}}]);
     assert.equal(pongs, 2);
 });
+
+test('the server can only call own methods, not prototype members or local handlers', () => {
+    const env = load();
+    let closed = 0, errors = 0;
+    const {ws} = connectedChat(env, {onclose: () => ++closed, onerror: () => ++errors});
+    for (const action of ['toString', 'constructor', '__proto__', 'hasOwnProperty', 'onclose', 'onerror']) {
+        ws.receive([msgToClient(0, [{action, params: {}}])]);
+    }
+    assert.equal(closed, 0);
+    assert.equal(errors, 0);
+    assert.equal(env.console.length, 6);
+    assert.ok(env.console.every(([level, text]) => level === 'warn' && text.startsWith('webcom: server called unknown method')));
+});

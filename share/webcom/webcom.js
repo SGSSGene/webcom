@@ -23,6 +23,9 @@ let connectWebcom = function(url, _onClose) {
         rObj.isOpen = true;
     }
 
+    // methods called by the client itself, never by the server
+    const localMethods = ['onclose', 'onerror'];
+
     let dispatch = function(_node, _adapter) {
         let action  = _node.action;
         let params = [];
@@ -31,7 +34,8 @@ let connectWebcom = function(url, _onClose) {
         }
         if (action == '__ctor') {
             _adapter.__ctor(...params);
-        } else if (action in _adapter.methods) {
+        } else if (Object.hasOwn(_adapter.methods, action) && !localMethods.includes(action)
+                   && typeof _adapter.methods[action] === 'function') {
             _adapter.methods[action](...params);
         } else {
             console.warn("webcom: server called unknown method '" + action + "'");

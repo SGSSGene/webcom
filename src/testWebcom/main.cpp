@@ -307,6 +307,34 @@ TEST_CASE("services: ping, subscribe and unsubscribe", "[webcom][services]") {
     services.removeController("chat");
 }
 
+TEST_CASE("subscriptions per connection are limited", "[webcom][services]") {
+    auto services = webcom::Services{};
+    services.maxSubscriptions = 3;
+    auto chat = webcom::Controller<Chat>{};
+    services.registerController("chat", chat);
+    auto uv = services.subscribe("services", [](Json::Value) {});
+    auto nested = [](size_t _id, Json::Value _call) {
+        return clientCall("msgFromClient", _id, std::move(_call));
+    };
+
+    uv->dispatchSignalFromClient(subscribeMsg(0, "chat"));
+    uv->dispatchSignalFromClient(subscribeMsg(1, "services"));
+    uv->dispatchSignalFromClient(nested(1, subscribeMsg(0, "chat")));                 // 3 in total
+    CHECK_THROWS_AS(uv->dispatchSignalFromClient(subscribeMsg(2, "chat")), std::runtime_error);
+    CHECK_THROWS_AS(uv->dispatchSignalFromClient(nested(1, subscribeMsg(1, "chat"))), std::runtime_error); // nesting does not help
+
+    // closed subscriptions free their slots, also those of nested ones
+    uv->dispatchSignalFromClient(clientCall("unsubscribe", size_t{1}));              // closes 2
+    uv->dispatchSignalFromClient(subscribeMsg(1, "chat"));
+    uv->dispatchSignalFromClient(subscribeMsg(2, "chat"));
+    CHECK_THROWS_AS(uv->dispatchSignalFromClient(subscribeMsg(3, "chat")), std::runtime_error);
+
+    // removeController frees them as well
+    services.removeController("chat");
+    uv->dispatchSignalFromClient(subscribeMsg(0, "services"));
+    uv.reset();
+}
+
 TEST_CASE("invalid usage is rejected", "[webcom][errors]") {
     auto controller = webcom::Controller<Chat>{};
     auto inbox = Inbox{};

@@ -17,14 +17,26 @@
 namespace webcom {
 
 struct ServicesView : View {
+    // counts a subscription towards the connection's limit for as long as it exists
+    struct Slot {
+        std::shared_ptr<size_t> count;
+        explicit Slot(std::shared_ptr<size_t> _count) : count{std::move(_count)} { ++*count; }
+        Slot(Slot&&) = default;
+        auto operator=(Slot&&) -> Slot& = delete;
+        ~Slot() { if (count) --*count; }
+    };
     struct Subscription {
         ControllerBase*       controller;
         std::unique_ptr<View> view;
+        Slot                  slot;
     };
 
     Services& services;
     // guarded by services.subscriptionMutex
     std::unordered_map<size_t, Subscription> views;
+    // subscriptions of the whole connection, shared with nested "services" subscriptions
+    // (guarded by services.subscriptionMutex)
+    std::shared_ptr<size_t> subscriptionCount = std::make_shared<size_t>(0);
 
     ServicesView(Services& _services)
         : services{_services}
@@ -52,11 +64,18 @@ struct ServicesView : View {
         if (views.contains(_id)) {
             throw std::runtime_error{"subscription id " + std::to_string(_id) + " is already in use"};
         }
+        if (*subscriptionCount >= services.maxSubscriptions) {
+            throw std::runtime_error{"too many subscriptions"};
+        }
         auto& controller = services.findController(_serviceName);
         auto view = controller.makeView([this, _id](Json::Value _node) {
             callBack("msgToClient", _id, _node);
         });
-        views.emplace(_id, Subscription{&controller, std::move(view)});
+        if (&controller == &services.controller) {
+            // a nested "services" subscription, it counts towards the same limit
+            static_cast<ServicesView&>(*view).subscriptionCount = subscriptionCount;
+        }
+        views.emplace(_id, Subscription{&controller, std::move(view), Slot{subscriptionCount}});
     }
 
     void unsubscribe(size_t _id) {

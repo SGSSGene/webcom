@@ -139,7 +139,7 @@ Every connection is a view onto the built-in `services` controller, which provid
 
 | Call (browser → server)               | Meaning                                                         |
 |---------------------------------------|-----------------------------------------------------------------|
-| `subscribe(id, serviceName)`          | open a view onto a registered controller under a client chosen `id` |
+| `subscribe(id, serviceName)`          | open a view onto a registered controller under a client chosen `id`, at most `maxSubscriptions` (default 1000) per connection |
 | `unsubscribe(id)`                     | close it                                                        |
 | `msgFromClient(id, call)`             | forward `call` (`{"action", "params"}`) to the view `id`        |
 | `ping()`                              | answered with `pong()`                                          |

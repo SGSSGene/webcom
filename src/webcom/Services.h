@@ -48,6 +48,10 @@ private:
     channel::value_mutex<std::unordered_map<std::string, ControllerBase*, StringHash, std::equal_to<>>> controllerList;
 
 public:
+    // maximum number of subscriptions of one connection (nested "services" subscriptions included),
+    // to be set before clients connect
+    size_t maxSubscriptions{1000};
+
     // Removes the controller and closes all subscriptions onto it,
     // afterwards the controller may be destroyed.
     // Throws std::logic_error (and changes nothing) if called from a method of one of the controller's views.

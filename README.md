@@ -97,6 +97,11 @@ accepted if its `Origin` matches the `Host` the page was served from, or if it i
 `cndlServices.handler.allowedOrigins` (e.g. `"https://example.com"`). Requests without `Origin` (non-browser clients)
 are accepted.
 
+This does not protect against DNS rebinding: a foreign page whose domain is made to resolve to the server (e.g. to
+`127.0.0.1`) sends a matching `Origin` and `Host`. Servers that are reachable only locally or under known names should
+list them in `cndlServices.handler.allowedHosts` (e.g. `{"localhost", "127.0.0.1"}`, an entry without port matches
+any port); then every request with another `Host` is rejected. It is empty by default (any `Host`).
+
 ### Logging
 
 Connection events and dropped client messages are passed to `cndlServices.handler.log` (a

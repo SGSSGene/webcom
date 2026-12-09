@@ -44,6 +44,8 @@ int main() {
 
     // Some magic container providing the web server
     auto cndlServices = webcom::CndlServices{server.cndlServer, "/ws"};
+    // the server only listens locally, reject pages that reach it under other names (DNS rebinding)
+    cndlServices.handler.allowedHosts = {"localhost", "127.0.0.1"};
 
     auto chatController              = webcom::Controller<Chat>{};
     auto readValueController         = webcom::Controller<webcom::widget::ReadValue<size_t>>{};

@@ -70,6 +70,11 @@ struct WebSocketHandler : cndl::WebsocketHandler, std::enable_shared_from_this<W
     // origins (e.g. "https://example.com") that may connect besides same-origin pages
     std::vector<std::string> allowedOrigins;
 
+    // If not empty, only requests whose 'Host' is listed are accepted, e.g. {"localhost", "127.0.0.1:8080"}
+    // (an entry without port matches any port). Protects against DNS rebinding: a foreign page whose
+    // domain resolves to this server has a matching 'Origin' and 'Host', but not a listed one.
+    std::vector<std::string> allowedHosts;
+
     // websocket pings detect dead connections: a connection that does not answer a ping
     // within pingTimeout is closed (browsers answer automatically); an interval of 0 disables it.
     // The timeout has to be shorter than the interval, cndl restarts it with every ping
@@ -113,6 +118,28 @@ struct WebSocketHandler : cndl::WebsocketHandler, std::enable_shared_from_this<W
     // Browsers always send 'Origin'; a request without it comes from a non-browser client.
     bool canOpen(Request const& request) {
         auto const& fields = request.header.fields;
+        auto lower = [](unsigned char c) { return std::tolower(c); };
+        auto equalNoCase = [&](std::string_view a, std::string_view b) {
+            return std::ranges::equal(a, b, {}, lower, lower);
+        };
+        if (not allowedHosts.empty()) {
+            auto host = fields.find("host");
+            if (host == fields.end()) {
+                return false;
+            }
+            auto name = std::string_view{host->second};
+            // without ":port" (an ipv6 address is enclosed in [], e.g. "[::1]:8080")
+            if (auto colon = name.rfind(':'); colon != name.npos and name.find(']', colon) == name.npos
+                and (name.starts_with('[') or name.find(':') == colon)) {
+                name = name.substr(0, colon);
+            }
+            auto listed = std::ranges::any_of(allowedHosts, [&](std::string_view entry) {
+                return equalNoCase(entry, host->second) or equalNoCase(entry, name);
+            });
+            if (not listed) {
+                return false;
+            }
+        }
         auto origin = fields.find("origin");
         if (origin == fields.end()) {
             return true;
@@ -128,8 +155,7 @@ struct WebSocketHandler : cndl::WebsocketHandler, std::enable_shared_from_this<W
         for (auto scheme : {"http://", "https://"}) {
             if (originHost.starts_with(scheme)) {
                 originHost.remove_prefix(std::string_view{scheme}.size());
-                auto lower = [](unsigned char c) { return std::tolower(c); };
-                return std::ranges::equal(originHost, host->second, {}, lower, lower);
+                return equalNoCase(originHost, host->second);
             }
         }
         return false;

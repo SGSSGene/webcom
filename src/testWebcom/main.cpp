@@ -648,14 +648,14 @@ struct WsClient {
     std::string status; // first line of the http response
     std::string buffer;
 
-    WsClient(int _port, std::optional<std::string> _origin) {
+    WsClient(int _port, std::optional<std::string> _origin, std::optional<std::string> _host = std::nullopt) {
         fd = ::socket(AF_INET, SOCK_STREAM, 0);
         auto addr = sockaddr_in{};
         addr.sin_family      = AF_INET;
         addr.sin_port        = htons(_port);
         addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
         REQUIRE(::connect(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0);
-        auto request = "GET /ws HTTP/1.1\r\nHost: 127.0.0.1:" + std::to_string(_port) + "\r\n"
+        auto request = "GET /ws HTTP/1.1\r\nHost: " + _host.value_or("127.0.0.1:" + std::to_string(_port)) + "\r\n"
                        "Upgrade: websocket\r\nConnection: Upgrade\r\n"
                        "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n"
                        + (_origin ? "Origin: " + *_origin + "\r\n" : "") + "\r\n";
@@ -847,6 +847,32 @@ TEST_CASE("websocket layer", "[webcom][cndl]") {
         std::this_thread::sleep_for(10ms);
     }
     CHECK(openConnections() == 0);
+}
+
+TEST_CASE("only listed hosts are accepted", "[webcom][cndl]") {
+    auto epoll  = simplyfile::Epoll{};
+    auto server = cndl::Server{epoll};
+    auto port   = freePort();
+    for (auto const& host : simplyfile::getHosts("127.0.0.1", std::to_string(port))) {
+        server.listen(host);
+    }
+    auto services = webcom::CndlServices{server, "/ws"};
+    services.handler.allowedHosts = {"localhost", "127.0.0.1:" + std::to_string(port), "[::1]"};
+    auto worker = std::jthread{[&](std::stop_token _stop) {
+        while (not _stop.stop_requested()) {
+            epoll.work(1, 20);
+        }
+    }};
+    auto p = ":" + std::to_string(port);
+
+    CHECK(WsClient(port, std::nullopt).upgraded());                                    // 127.0.0.1:port
+    CHECK(WsClient(port, "http://LocalHost" + p, "LocalHost" + p).upgraded());          // any port, any case
+    CHECK(WsClient(port, std::nullopt, "localhost").upgraded());
+    CHECK(WsClient(port, std::nullopt, "[::1]" + p).upgraded());
+    CHECK_FALSE(WsClient(port, std::nullopt, "127.0.0.1:1").upgraded());               // other port
+    CHECK_FALSE(WsClient(port, "http://evil.example" + p, "evil.example" + p).upgraded()); // DNS rebinding
+    CHECK_FALSE(WsClient(port, std::nullopt, "localhost.evil.example").upgraded());
+    CHECK_FALSE(WsClient(port, std::nullopt, "[::2]" + p).upgraded());
 }
 
 TEST_CASE("CndlServices destroyed with open connections", "[webcom][cndl]") {

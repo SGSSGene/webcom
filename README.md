@@ -56,7 +56,7 @@ struct Chat : channel::value_mutex<std::vector<std::string>> {
 - Methods callable by the browser are registered with `registerMethod(name, &View::method)` (member functions,
   lambdas and other callables), via a `static constexpr void reflect(auto& visitor)` that calls
   `visitor(name, &View::method)`, or, with `WEBCOM_USE_REFLECTION`, all plain member functions at once with
-  `registerAllMethods()`.
+  `registerAllMethods()`. Their return values are ignored, the browser gets nothing back: answer with `callBack`.
 - Browser methods are called with `callBack` (this connection), `callAll` (all connections), `callOthers` (all but
   this one) or several at once with `bulkCall().add(...).add(...).sendAll()`.
 - Parameters are converted with [fon](https://github.com/SGSSGene/flattensObjectsNeatly). Calls with the wrong

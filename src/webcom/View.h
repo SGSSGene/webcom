@@ -80,6 +80,8 @@ struct View {
         callBack("__ctor", names);
     }
 
+    // Makes func callable by the client under _methodName.
+    // A return value of func is ignored (it is not sent to the client), answer with callBack instead.
     void registerMethod(std::string const& _methodName, auto func)
         requires (not std::is_member_function_pointer_v<decltype(func)>) {
         auto [iter, inserted] = callablesFromClient.try_emplace(_methodName, [func](Json::Value _parameters) {

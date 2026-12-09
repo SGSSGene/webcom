@@ -401,6 +401,16 @@ TEST_CASE("removeController closes its subscriptions", "[webcom][services]") {
     services.removeController("other");
 }
 
+TEST_CASE("origins are normalized", "[webcom][cndl]") {
+    using webcom::details::normalizeOrigin;
+    CHECK(normalizeOrigin("HTTP://Example.COM") == "http://example.com");
+    CHECK(normalizeOrigin("http://example.com:80") == "http://example.com");
+    CHECK(normalizeOrigin("https://example.com:443") == "https://example.com");
+    CHECK(normalizeOrigin("http://example.com:443") == "http://example.com:443");
+    CHECK(normalizeOrigin("http://example.com:8080") == "http://example.com:8080");
+    CHECK(normalizeOrigin("null") == "null");
+}
+
 TEST_CASE("client controlled text is escaped for logging", "[webcom][cndl]") {
     using webcom::details::escapeForLog;
     CHECK(escapeForLog("plain text") == "plain text");
@@ -789,6 +799,14 @@ TEST_CASE("websocket layer", "[webcom][cndl]") {
         CHECK(allowed.upgraded());
         CHECK_FALSE(foreign.upgraded());
         CHECK(foreign.status.find("404") != std::string::npos);
+
+        // compared case-insensitively and without default ports
+        CHECK(WsClient(port, "http://ALLOWED.example:80").upgraded());
+        auto p = std::to_string(port);
+        CHECK_FALSE(WsClient(port, "http://127.0.0.1:" + p, "LOCALHOST:" + p).upgraded()); // other host
+        CHECK(WsClient(port, "http://localhost", "LocalHost:80").upgraded());
+        CHECK(WsClient(port, "https://localhost", "localhost:443").upgraded());
+        CHECK_FALSE(WsClient(port, "https://localhost", "localhost:80").upgraded());
     }
 
     SECTION("invalid messages are dropped, the connection stays usable") {

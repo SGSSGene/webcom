@@ -57,6 +57,18 @@ inline auto escapeForLog(std::string_view _text, size_t _maxLength = 200) -> std
     return r;
 }
 
+// An origin ("http://host[:port]") in a comparable form: lower case, without the scheme's default port
+inline auto normalizeOrigin(std::string_view _origin) -> std::string {
+    auto r = std::string{_origin};
+    std::ranges::transform(r, r.begin(), [](unsigned char c) { return std::tolower(c); });
+    for (auto [scheme, port] : {std::pair{"http://", ":80"}, std::pair{"https://", ":443"}}) {
+        if (r.starts_with(scheme) and r.ends_with(port)) {
+            r.resize(r.size() - std::string_view{port}.size());
+        }
+    }
+    return r;
+}
+
 struct WebSocketHandler : cndl::WebsocketHandler, std::enable_shared_from_this<WebSocketHandler> {
     using UserData = std::unique_ptr<View>;
 
@@ -144,18 +156,17 @@ struct WebSocketHandler : cndl::WebsocketHandler, std::enable_shared_from_this<W
         if (origin == fields.end()) {
             return true;
         }
-        if (std::ranges::find(allowedOrigins, origin->second) != allowedOrigins.end()) {
+        auto normalized = normalizeOrigin(origin->second);
+        if (std::ranges::any_of(allowedOrigins, [&](auto const& entry) { return normalizeOrigin(entry) == normalized; })) {
             return true;
         }
         auto host = fields.find("host");
         if (host == fields.end()) {
             return false;
         }
-        auto originHost = std::string_view{origin->second};
-        for (auto scheme : {"http://", "https://"}) {
-            if (originHost.starts_with(scheme)) {
-                originHost.remove_prefix(std::string_view{scheme}.size());
-                return equalNoCase(originHost, host->second);
+        for (std::string scheme : {"http://", "https://"}) {
+            if (normalized.starts_with(scheme)) {
+                return normalized == normalizeOrigin(scheme + host->second);
             }
         }
         return false;

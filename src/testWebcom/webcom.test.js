@@ -181,3 +181,36 @@ test('a websocket error is reported, close handling is left to the close event',
     ws.closedByServer();
     assert.equal(connectionClosed, 1);
 });
+
+test('a failed subscription is dropped and reported to onerror', () => {
+    const env = load();
+    const errors = [];
+    const webcom = env.connectWebcom('ws://host/ws');
+    const ws = env.sockets[0];
+    let chat;
+    webcom.onCTor = () => {
+        chat = webcom.subscribe('chat');
+        chat.methods = {onerror: (text) => errors.push(text)};
+    };
+    ws.open();
+    ws.receive([servicesCtor]);
+    ws.receive([{action: 'subscribeFailed', params: {'0': 0, '1': 'unknown service "chat"'}}]);
+    assert.deepEqual(errors, ['subscription failed: unknown service "chat"']);
+    assert.equal(0 in webcom.dispatcher, false);
+    assert.deepEqual(env.console, []);
+});
+
+test('a failed call is reported to onerror, or to the console without one', () => {
+    const env = load();
+    const errors = [];
+    const {webcom, ws, chat} = connectedChat(env, {onerror: (text) => errors.push(text)});
+    ws.receive([{action: 'callFailed', params: {'0': 0, '1': 'invalid parameter'}}]);
+    assert.deepEqual(errors, ['call failed: invalid parameter']);
+    assert.equal(0 in webcom.dispatcher, true); // the subscription stays
+
+    chat.methods = {};
+    ws.receive([{action: 'callFailed', params: {'0': 0, '1': 'internal error'}}]);
+    ws.receive([{action: 'callFailed', params: {'0': 9, '1': 'unknown subscription 9'}}]);
+    assert.deepEqual(env.console, [['error', 'webcom: call failed: internal error'],
+                                   ['error', 'webcom: call failed: unknown subscription 9']]);
+});

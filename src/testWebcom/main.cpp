@@ -535,6 +535,50 @@ TEST_CASE("removeController from within a view", "[webcom][services]") {
     CHECK_THROWS(uv->dispatchSignalFromClient(removeMsg("remover")));
 }
 
+TEST_CASE("failures are reported to the client", "[webcom][services]") {
+    auto services = webcom::Services{};
+    services.maxSubscriptions = 2;
+    auto remover = webcom::Controller<Remover>{Remover{services}};
+    services.registerController("remover", remover);
+    auto inbox = Inbox{};
+    auto uv = services.subscribe("services", inbox.sender());
+    auto expectLast = [&](std::string _action, size_t _id, std::string _reason) {
+        CHECK(inbox.last()["action"] == _action);
+        CHECK(inbox.last()["params"]["0"] == Json::UInt64{_id});
+        CHECK(inbox.last()["params"]["1"] == _reason);
+    };
+
+    CHECK_THROWS_AS(uv->dispatchSignalFromClient(subscribeMsg(5, "unknown")), webcom::ClientError);
+    expectLast("subscribeFailed", 5, R"(unknown service "unknown")");
+
+    uv->dispatchSignalFromClient(subscribeMsg(0, "remover"));
+    uv->dispatchSignalFromClient(subscribeMsg(1, "remover"));
+    CHECK_THROWS_AS(uv->dispatchSignalFromClient(subscribeMsg(2, "remover")), webcom::ClientError);
+    expectLast("subscribeFailed", 2, "too many subscriptions");
+
+    // an id in use is not reported, it would close the existing subscription on the client
+    inbox.calls.clear();
+    CHECK_THROWS_AS(uv->dispatchSignalFromClient(subscribeMsg(0, "remover")), webcom::ClientError);
+    CHECK(inbox.calls.empty());
+
+    auto call = [](size_t _id, Json::Value _call) { return clientCall("msgFromClient", _id, std::move(_call)); };
+    CHECK_THROWS_AS(uv->dispatchSignalFromClient(call(0, clientCall("nope"))), webcom::ClientError);
+    expectLast("callFailed", 0, "client called invalid function");
+    CHECK_THROWS_AS(uv->dispatchSignalFromClient(call(0, clientCall("remove"))), webcom::ClientError);
+    expectLast("callFailed", 0, "expected 1 parameters");
+    CHECK_THROWS_AS(uv->dispatchSignalFromClient(call(0, Json::Value{5})), webcom::ClientError);
+    expectLast("callFailed", 0, "invalid message");
+    CHECK_THROWS_AS(uv->dispatchSignalFromClient(call(7, clientCall("remove", std::string{"x"}))), webcom::ClientError);
+    expectLast("callFailed", 7, "unknown subscription 7");
+
+    // other exceptions do not reveal their message
+    CHECK_THROWS_AS(uv->dispatchSignalFromClient(call(0, clientCall("remove", std::string{"remover"}))), std::logic_error);
+    expectLast("callFailed", 0, "internal error");
+
+    uv.reset();
+    services.removeController("remover");
+}
+
 TEST_CASE("removeController races with client calls", "[webcom][services][threads]") {
     auto services = webcom::Services{};
     auto received = std::atomic<size_t>{0};

@@ -11,6 +11,16 @@
 #include <type_traits>
 #include <utility>
 
+namespace webcom {
+
+// An invalid request of a client; its message is sent back to the client
+// (other exceptions are reported as "internal error", their messages stay on the server).
+struct ClientError : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
+
+}
+
 namespace webcom::detail {
 
 // Converts the call '_methodName' with arguments '_args...' to a json object
@@ -48,16 +58,20 @@ auto deserializeParams(Json::Value const& _parameters) -> Params {
     auto validCount = (n == 0 and _parameters.isNull())
                    or (_parameters.isObject() and _parameters.size() == n);
     if (not validCount) {
-        throw std::runtime_error{"expected " + std::to_string(n) + " parameters"};
+        throw ClientError{"expected " + std::to_string(n) + " parameters"};
     }
     [&]<size_t ...I>(std::index_sequence<I...>) {
         auto valid = (true and ... and (_parameters.isMember(std::to_string(I))
                                         and hasMatchingJsonType<std::tuple_element_t<I, Params>>(_parameters[std::to_string(I)])));
         if (not valid) {
-            throw std::runtime_error{"invalid parameter"};
+            throw ClientError{"invalid parameter"};
         }
     }(std::make_index_sequence<n>{});
-    return fon::json::deserialize<Params>(_parameters);
+    try {
+        return fon::json::deserialize<Params>(_parameters);
+    } catch (std::exception const&) {
+        throw ClientError{"invalid parameter"};
+    }
 }
 
 // Converts a json object into a call

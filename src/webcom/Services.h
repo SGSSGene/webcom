@@ -84,7 +84,7 @@ public:
 
         auto iter = list->find(_serviceName);
         if (iter == list->end()) {
-            throw std::runtime_error(fmt::format("unknown service \"{}\"", _serviceName));
+            throw ClientError{fmt::format("unknown service \"{}\"", _serviceName)};
         }
         return *iter->second;
     }

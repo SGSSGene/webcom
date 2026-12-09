@@ -124,6 +124,7 @@ webcom.onCTor = () => {                      // connection is ready
         init:   (list) => { ... },
         addMsg: (msg) => { ... },
         onclose: () => { ... },              // connection closed
+        onerror: (text) => { ... },          // subscription or a call failed (default: console.error)
     };
     // later: chat.unsubscribe(); webcom.close();
 };
@@ -150,7 +151,10 @@ Every connection is a view onto the built-in `services` controller, which provid
 | `msgFromClient(id, call)`             | forward `call` (`{"action", "params"}`) to the view `id`        |
 | `ping()`                              | answered with `pong()`                                          |
 
-The server forwards everything a subscribed view sends as `msgToClient(id, [calls...])`. Every new view first sends
+The server forwards everything a subscribed view sends as `msgToClient(id, [calls...])`. A failed `subscribe` is
+answered with `subscribeFailed(id, reason)` (the subscription does not exist), a failed `msgFromClient` with
+`callFailed(id, reason)`. The reason is the message of a `webcom::ClientError` (thrown by webcom for invalid requests,
+view methods may throw it as well), other exceptions are reported as `"internal error"`. Every new view first sends
 the calls of its constructor (e.g. `init`) and then `__ctor(names)`, the sorted list of methods it accepts.
 
 ## License

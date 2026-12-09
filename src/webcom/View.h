@@ -191,11 +191,14 @@ struct View {
      * Dispatches the signal given by msg to the correct method from the view
      */
     void dispatchSignalFromClient(Json::Value msg) {
+        if (not msg.isObject() or not msg["action"].isString()) {
+            throw ClientError{"invalid message"};
+        }
         auto action = msg["action"].as<std::string>();
         if (auto iter = callablesFromClient.find(action); iter != callablesFromClient.end()) {
             iter->second(msg["params"]);
         } else {
-            throw std::runtime_error{"client called invalid function"};
+            throw ClientError{"client called invalid function"};
         }
     }
 };

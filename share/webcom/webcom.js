@@ -117,6 +117,15 @@ let connectWebcom = function(url, _onClose) {
         });
     };
 
+    // errors of the server go to methods.onerror of the adapter, or the console
+    let reportError = function(adapter, text) {
+        if (adapter?.methods?.onerror != null) {
+            adapter.methods.onerror(text);
+        } else {
+            console.error("webcom: " + text);
+        }
+    };
+
     rObj.methods = {
         __ctor: function() {
             rObj.pingInterval = setInterval(function() {
@@ -140,6 +149,14 @@ let connectWebcom = function(url, _onClose) {
         },
         pong: function() {
             // answer to the keep-alive ping, nothing to do
+        },
+        subscribeFailed: function(id, reason) {
+            let adapter = rObj.dispatcher[id];
+            delete rObj.dispatcher[id];
+            reportError(adapter, "subscription failed: " + reason);
+        },
+        callFailed: function(id, reason) {
+            reportError(rObj.dispatcher[id], "call failed: " + reason);
         }
     };
     return rObj;

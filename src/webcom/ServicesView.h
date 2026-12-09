@@ -59,23 +59,35 @@ struct ServicesView : View {
         visitor("ping",          &ServicesView::ping);
     }
 
+    // the reason sent to the client, only messages of ClientError are passed on
+    static auto clientReason(std::exception const& _e) -> std::string {
+        return dynamic_cast<ClientError const*>(&_e) ? _e.what() : "internal error";
+    }
+
+    // Failures are reported to the client with subscribeFailed(id, reason) and rethrown (to be logged).
     void subscribe(size_t _id, std::string _serviceName) {
         auto g = std::lock_guard{services.subscriptionMutex};
         if (views.contains(_id)) {
-            throw std::runtime_error{"subscription id " + std::to_string(_id) + " is already in use"};
+            // not reported, it would close the existing subscription on the client
+            throw ClientError{"subscription id " + std::to_string(_id) + " is already in use"};
         }
-        if (*subscriptionCount >= services.maxSubscriptions) {
-            throw std::runtime_error{"too many subscriptions"};
+        try {
+            if (*subscriptionCount >= services.maxSubscriptions) {
+                throw ClientError{"too many subscriptions"};
+            }
+            auto& controller = services.findController(_serviceName);
+            auto view = controller.makeView([this, _id](Json::Value _node) {
+                callBack("msgToClient", _id, _node);
+            });
+            if (&controller == &services.controller) {
+                // a nested "services" subscription, it counts towards the same limit
+                static_cast<ServicesView&>(*view).subscriptionCount = subscriptionCount;
+            }
+            views.emplace(_id, Subscription{&controller, std::move(view), Slot{subscriptionCount}});
+        } catch (std::exception const& e) {
+            callBack("subscribeFailed", _id, clientReason(e));
+            throw;
         }
-        auto& controller = services.findController(_serviceName);
-        auto view = controller.makeView([this, _id](Json::Value _node) {
-            callBack("msgToClient", _id, _node);
-        });
-        if (&controller == &services.controller) {
-            // a nested "services" subscription, it counts towards the same limit
-            static_cast<ServicesView&>(*view).subscriptionCount = subscriptionCount;
-        }
-        views.emplace(_id, Subscription{&controller, std::move(view), Slot{subscriptionCount}});
     }
 
     void unsubscribe(size_t _id) {
@@ -83,16 +95,26 @@ struct ServicesView : View {
         views.erase(_id);
     }
 
+    // Failures are reported to the client with callFailed(id, reason) and rethrown (to be logged).
     void message(size_t id, Json::Value data) {
         auto g = std::lock_guard{services.subscriptionMutex};
-        auto& ptr = views.at(id).view;
-        // the view must not be closed while it executes (see Services::removeController)
-        services.dispatching.push_back(ptr.get());
-        struct Pop {
-            std::vector<webcom::View const*>& stack;
-            ~Pop() { stack.pop_back(); }
-        } pop{services.dispatching};
-        ptr->dispatchSignalFromClient(data);
+        try {
+            auto iter = views.find(id);
+            if (iter == views.end()) {
+                throw ClientError{"unknown subscription " + std::to_string(id)};
+            }
+            auto& ptr = iter->second.view;
+            // the view must not be closed while it executes (see Services::removeController)
+            services.dispatching.push_back(ptr.get());
+            struct Pop {
+                std::vector<webcom::View const*>& stack;
+                ~Pop() { stack.pop_back(); }
+            } pop{services.dispatching};
+            ptr->dispatchSignalFromClient(data);
+        } catch (std::exception const& e) {
+            callBack("callFailed", id, clientReason(e));
+            throw;
+        }
     }
 
     void ping() {

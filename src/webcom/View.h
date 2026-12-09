@@ -132,6 +132,11 @@ struct View {
         callablesFromClient.erase(_methodName);
     }
 
+    // sendAll/sendOthers call the views' sendData while holding the controller's list of views:
+    // it keeps the views alive while they are used (a copy of the list could contain views that are
+    // closed meanwhile). Therefore sendData must not call (directly or indirectly) callAll/callOthers
+    // on a view of the same controller, it would deadlock. The sendData of webcom (CndlServices,
+    // ServicesView) only hand the message over to the websocket, which does not block.
     struct BulkCall {
         View const& view;
         Json::Value node{};

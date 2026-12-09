@@ -64,7 +64,9 @@ public:
         return makeViewT(std::move(_sendData));
     }
 
-    // Create a view onto this object
+    // Create a view onto this object.
+    // _sendData is called while the controller's list of views is locked (see View::BulkCall),
+    // it must not call callAll/callOthers on a view of this controller.
     auto makeViewT(std::function<void(Json::Value)> _sendData) -> std::unique_ptr<TView> {
         TView::gCTor = {
             .sendData    = std::move(_sendData),

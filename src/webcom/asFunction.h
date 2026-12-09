@@ -14,6 +14,13 @@ auto signature_impl(R (C::*)(Args...) noexcept(NE)) -> std::function<R(Args...)>
 template <typename R, typename ...Args, typename C, bool NE>
 auto signature_impl(R (C::*)(Args...) const noexcept(NE)) -> std::function<R(Args...)>;
 
+// ref-qualified call operators of function objects (they are called as lvalues, && is not supported)
+template <typename R, typename ...Args, typename C, bool NE>
+auto signature_impl(R (C::*)(Args...) & noexcept(NE)) -> std::function<R(Args...)>;
+
+template <typename R, typename ...Args, typename C, bool NE>
+auto signature_impl(R (C::*)(Args...) const& noexcept(NE)) -> std::function<R(Args...)>;
+
 
 template <typename L, typename ...Args>
 auto as_function_impl() {

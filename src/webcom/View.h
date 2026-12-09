@@ -121,9 +121,11 @@ struct View {
     void registerAllMethods(this T&& self) {
         using S = std::decay_t<T>;
         // only plain named non-static member functions are callable by the client
+        // (&& and volatile qualified ones can not be called on the view)
         static constexpr auto exposable = [](std::meta::info m) consteval {
             return is_function(m) && has_identifier(m) && !is_static_member(m) && !is_special_member_function(m)
-                && !is_operator_function(m) && !is_conversion_function(m) && !is_deleted(m);
+                && !is_operator_function(m) && !is_conversion_function(m) && !is_deleted(m)
+                && !is_rvalue_reference_qualified(m) && !is_volatile(m);
         };
         static constexpr auto members = define_static_array(std::meta::members_of(^^S, std::meta::access_context::current()));
         template for (constexpr auto x : members) {

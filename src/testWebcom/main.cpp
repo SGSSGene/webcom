@@ -202,7 +202,13 @@ struct Shapes {
             registerMethod("returns",  &View::returns);
             registerMethod("nothrow",  &View::nothrow);
             registerMethod("lambda",   [this](int x) { model.log.push_back("lambda" + std::to_string(x)); });
+            registerMethod("functor",  Functor{model});
         }
+        // function object with a ref-qualified call operator
+        struct Functor {
+            Shapes& model;
+            void operator()(int x) const& { model.log.push_back("functor" + std::to_string(x)); }
+        };
         void constRef(std::string const& s) { model.log.push_back("constRef" + s); }
         void constFn(int x) const           { model.log.push_back("constFn" + std::to_string(x)); }
         int  returns(int x)                 { model.log.push_back("returns" + std::to_string(x)); return x; }
@@ -281,8 +287,9 @@ TEST_CASE("registerMethod accepts different callable shapes", "[webcom][view]") 
     view->dispatchSignalFromClient(clientCall("returns", 2));
     view->dispatchSignalFromClient(clientCall("nothrow", 3));
     view->dispatchSignalFromClient(clientCall("lambda", 4));
+    view->dispatchSignalFromClient(clientCall("functor", 5));
     auto& log = (*controller).model.log;
-    CHECK(log == std::vector<std::string>{"constRefa", "constFn1", "returns2", "nothrow3", "lambda4"});
+    CHECK(log == std::vector<std::string>{"constRefa", "constFn1", "returns2", "nothrow3", "lambda4", "functor5"});
 }
 
 namespace {
@@ -504,6 +511,8 @@ struct Reflected {
         // not exposed
         static void helper() {}
         auto operator==(View const&) const -> bool { return false; }
+        void temporary() && {}
+        void unstable() volatile {}
     };
 };
 }

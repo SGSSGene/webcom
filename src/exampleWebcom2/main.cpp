@@ -1,18 +1,12 @@
 // SPDX-FileCopyrightText: 2024 Simon Gene Gottlieb
 // SPDX-License-Identifier: CC0-1.0
 
-#include <fmt/color.h>
-#include <fmt/format.h>
-#include <fon/json.h>
-#include <fon/std/all.h>
-#include <webcom/webcom.h>
+// webcom without a websocket: a client connection is driven by hand, everything sent between the client
+// and the server is printed. Shows the protocol (see README) and how to connect webcom to another transport.
 
-// compact single line json, as sent to the client
-static auto toJsonString(Json::Value const& _node) -> std::string {
-    auto builder = Json::StreamWriterBuilder{};
-    builder["indentation"] = "";
-    return Json::writeString(builder, _node);
-}
+#include <fmt/format.h>
+#include <string_view>
+#include <webcom/webcom.h>
 
 /**
  * A very simple chat....it is just a list with a lock
@@ -52,52 +46,24 @@ struct Chat : channel::value_mutex<std::vector<std::string>> {
 
 int main() {
     auto services = webcom::Services{};
-
-    webcom::Controller<Chat> chat;
+    auto chat     = webcom::Controller<Chat>{};
     services.registerController("chat", chat);
 
-    auto serviceController = webcom::Controller<webcom::Services&>{services};
-
-    auto expectedMessagesToBeSend = std::vector<std::string>{
-R"([{"action":"__ctor","params":{"0":["msgFromClient","ping","subscribe","unsubscribe"]}}])",
-R"([{"action":"msgToClient","params":{"0":0,"1":[{"action":"init","params":{"0":[]}}]}}])",
-R"([{"action":"msgToClient","params":{"0":0,"1":[{"action":"__ctor","params":{"0":["addText"]}}]}}])",
-R"([{"action":"msgToClient","params":{"0":0,"1":[{"action":"addMsg","params":{"0":"uiae"}}]}}])"};
-    auto uv = serviceController.makeView([&](Json::Value node) {
-        auto actual = toJsonString(node);
-
-        if (expectedMessagesToBeSend.empty()) {
-            fmt::print("got:\n{}\n---\n", actual);
-            throw std::runtime_error("didn't expect any message to be send");
-        }
-        if (expectedMessagesToBeSend[0] != actual) {
-            fmt::print("expected:\n{}\n---\n", expectedMessagesToBeSend[0]);
-            fmt::print("got:\n{}\n---\n", actual);
-            throw std::runtime_error("unexpected message");
-        }
-        expectedMessagesToBeSend.erase(begin(expectedMessagesToBeSend));
+    // the connection of one client, its messages are printed instead of being sent over a websocket
+    auto connection = services.subscribe("services", [](Json::Value _msg) {
+        fmt::print("server -> client: {}\n", webcom::details::toJsonString(_msg));
     });
-
-    {
+    // a message arriving from the client
+    auto receive = [&](std::string_view _json) {
+        fmt::print("client -> server: {}\n", _json);
         auto msg = Json::Value{};
-        msg["action"] = "subscribe";
-        msg["params"]["0"] = 0;
-        msg["params"]["1"] = "chat";
-        uv->dispatchSignalFromClient(msg);
-    }
-    {
-        auto msg = Json::Value{};
-        msg["action"] = "msgFromClient";
-        msg["params"]["0"] = 0;
-        auto params = Json::Value{};
-        params["action"] = "addText";
-        params["params"]["0"] = "uiae";
-        msg["params"]["1"] = params;
-        uv->dispatchSignalFromClient(msg);
-    }
+        webcom::details::parseJson(_json, msg);
+        connection->dispatchSignalFromClient(msg);
+    };
 
-    if (!expectedMessagesToBeSend.empty()) {
-        throw std::runtime_error("didn't send all expected messages");
-    }
-    services.removeController("chat");
+    receive(R"({"action": "subscribe", "params": {"0": 0, "1": "chat"}})");
+    receive(R"({"action": "msgFromClient", "params": {"0": 0, "1": {"action": "addText", "params": {"0": "hello"}}}})");
+    chat->addText("hello from the server"); // the controller's own view, for calls from the server side
+
+    services.removeController("chat"); // closes the client's subscription 0
 }

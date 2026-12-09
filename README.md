@@ -26,7 +26,8 @@ ctest --test-dir build
 | `WEBCOM_USE_REFLECTION` | `OFF`              | use C++26 reflection (`-freflection`), enables `registerAllMethods()` |
 
 The tests are additionally built in the other reflection mode (`testWebcomReflection` /
-`testWebcomNoReflection`) when possible. `exampleWebcom` serves a demo page at `http://127.0.0.1:8080/`.
+`testWebcomNoReflection`) when possible. `exampleWebcom` serves a demo page at `http://127.0.0.1:8080/`, `exampleWebcom2` prints
+the messages of a client connection driven by hand (the protocol, without a websocket).
 
 ## Server side
 

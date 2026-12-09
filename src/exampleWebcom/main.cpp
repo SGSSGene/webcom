@@ -42,14 +42,15 @@ struct Chat : channel::value_mutex<std::vector<std::string>> {
 int main() {
     Server server;
 
+    // declared before cndlServices: destroyed after it, so their views are closed first (also on an exception)
+    auto chatController              = webcom::Controller<Chat>{};
+    auto readValueController         = webcom::Controller<webcom::widget::ReadValue<size_t>>{};
+    auto readAndWriteValueController = webcom::Controller<webcom::widget::ReadAndWriteValue<size_t>>{};
+
     // Some magic container providing the web server
     auto cndlServices = webcom::CndlServices{server.cndlServer, "/ws"};
     // the server only listens locally, reject pages that reach it under other names (DNS rebinding)
     cndlServices.handler.allowedHosts = {"localhost", "127.0.0.1"};
-
-    auto chatController              = webcom::Controller<Chat>{};
-    auto readValueController         = webcom::Controller<webcom::widget::ReadValue<size_t>>{};
-    auto readAndWriteValueController = webcom::Controller<webcom::widget::ReadAndWriteValue<size_t>>{};
 
     cndlServices.registerController("chat", chatController);
     cndlServices.registerController("readValue", readValueController);

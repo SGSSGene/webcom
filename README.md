@@ -76,7 +76,7 @@ on a websocket route:
 ```cpp
 auto epoll        = simplyfile::Epoll{};
 auto server       = cndl::Server{epoll};
-auto cndlServices = webcom::CndlServices{server, "/ws"};
+auto cndlServices = webcom::CndlServices{server, "/ws"}; // a regular expression matching the whole path
 
 auto chat = webcom::Controller<Chat>{};
 cndlServices.registerController("chat", chat);

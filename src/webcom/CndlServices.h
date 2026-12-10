@@ -250,7 +250,9 @@ struct CndlServices : Services {
     WebSocketHandler& handler{*handlerOwner};
     cndl::WSRoute<WebSocketHandler> wsroute;
 
-    // _cndlServer must outlive this object
+    // _cndlServer must outlive this object.
+    // _resource is a regular expression (like every cndl route) that has to match the whole path:
+    // "/api.v1/ws" also matches "/apixv1/ws", escape special characters ("/api\\.v1/ws").
     CndlServices(cndl::Server& _cndlServer, std::string const& _resource)
         : dispatcher{_cndlServer.getDispatcher()}
         , wsroute   {std::regex{_resource}, handler}

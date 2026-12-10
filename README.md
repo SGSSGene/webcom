@@ -97,8 +97,9 @@ cndlServices.removeController("chat");    // closes all subscriptions onto "chat
 Views must not outlive their controller. `removeController(name)` closes every subscription onto that controller
 (the browsers are told with `unsubscribed(id)`, their adapter's `methods.onclose` is called); after it returned the
 controller may be destroyed. Called from a method of one of that controller's own views (e.g. a "close this room"
-command), it would destroy the running view: it throws `std::logic_error` instead and changes nothing. Removing
-*other* controllers from within a view is fine. `CndlServices` must not outlive its `cndl::Server`.
+command), it would destroy the running view: it throws `std::logic_error` instead and changes nothing. The same
+holds when called from the constructor of one of its views or from the destructor of any view. Removing
+*other* controllers from a view's methods or constructor is fine. `CndlServices` must not outlive its `cndl::Server`.
 
 A view created directly with `Services::subscribe(name, send)` (e.g. for a non-websocket transport) is not tracked:
 `removeController` does not close it, destroy it before removing its controller. Destroying a `Controller` that is

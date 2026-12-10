@@ -15,6 +15,7 @@
 #include <string_view>
 #include <unordered_map>
 #include <unordered_set>
+#include <vector>
 
 namespace webcom {
 
@@ -39,6 +40,19 @@ private:
     // removeController or subscribe), removeController waits for them instead
     std::unordered_map<ControllerBase*, size_t> constructing;
 
+    // Waiting (in removeController) would deadlock on a thread that constructs a view of the controller (it waits for
+    // itself), or that destroys views (it holds subscriptionMutex, the wait would only release one level of it).
+    // Such calls (from a view's constructor or destructor) throw std::logic_error instead.
+    static inline thread_local std::vector<ControllerBase*> constructingHere; // views constructed on this thread
+    static inline thread_local size_t destroyingViews{};                     // views destroyed on this thread
+
+    // marks the views destroyed in its scope (under subscriptionMutex)
+    struct DestroyingViews {
+        DestroyingViews() { ++destroyingViews; }
+        DestroyingViews(DestroyingViews const&) = delete;
+        ~DestroyingViews() { --destroyingViews; }
+    };
+
     // counts a view of _controller as being constructed for as long as it exists; created under subscriptionMutex
     struct Construction {
         Services&       services;
@@ -48,9 +62,11 @@ private:
             , controller{_controller}
         {
             ++services.constructing[controller];
+            constructingHere.push_back(controller);
         }
         Construction(Construction const&) = delete;
         ~Construction() {
+            constructingHere.pop_back();
             auto g = std::lock_guard{services.subscriptionMutex};
             if (--services.constructing[controller] == 0) {
                 services.constructing.erase(controller);
@@ -79,7 +95,8 @@ public:
 
     // Removes the controller and closes all subscriptions onto it, afterwards the controller may be destroyed.
     // Waits for client calls that are running on its views (on other threads).
-    // Throws std::logic_error (and changes nothing) if called from a method of one of the controller's views.
+    // Throws std::logic_error (and changes nothing) if called from a method or the constructor of one of the
+    // controller's views, or from the destructor of any view.
     void removeController(std::string_view _key);
 
     // register a controller with a external lifetime

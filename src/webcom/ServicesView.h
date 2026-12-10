@@ -58,6 +58,7 @@ struct ServicesView : View {
     ~ServicesView() {
         auto g = std::lock_guard{services.subscriptionMutex};
         services.servicesViews.erase(this);
+        auto destroying = Services::DestroyingViews{};
         views.clear();
     }
 
@@ -146,6 +147,7 @@ struct ServicesView : View {
             auto iter = views.find(_id);
             return iter == views.end() or iter->second.calls == 0;
         });
+        auto destroying = Services::DestroyingViews{};
         views.erase(_id);
     }
 
@@ -195,6 +197,9 @@ struct ServicesView : View {
 
 inline void Services::removeController(std::string_view _key) {
     // same lock order as ServicesView::subscribe: subscriptionMutex, then controllerList
+    if (destroyingViews > 0) {
+        throw std::logic_error{fmt::format("controller \"{}\" can not be removed from the destructor of a view", _key)};
+    }
     auto g = std::unique_lock{subscriptionMutex};
     ControllerBase* controller{};
     {
@@ -204,6 +209,9 @@ inline void Services::removeController(std::string_view _key) {
             return;
         }
         controller = iter->second;
+        if (std::ranges::contains(constructingHere, controller)) {
+            throw std::logic_error{fmt::format("controller \"{}\" can not be removed from the constructor of one of its views", _key)};
+        }
         // closing a view that is executing a client call on this thread would destroy it under its own feet
         // (calls on other threads are waited for below)
         for (auto* servicesView : servicesViews) {
@@ -247,6 +255,7 @@ inline void Services::removeController(std::string_view _key) {
             return true;
         });
     }
+    auto destroying = DestroyingViews{};
     closed.clear();
 }
 

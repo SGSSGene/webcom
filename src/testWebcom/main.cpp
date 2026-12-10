@@ -866,6 +866,70 @@ TEST_CASE("a model lock held while removing a controller does not deadlock with 
     CHECK(ok);
 }
 
+namespace {
+// a model whose views remove a controller in their constructor or destructor
+struct RemovingViews {
+    webcom::Services* services;
+    std::string       inConstructor; // controller to remove, empty for none
+    std::string       inDestructor;
+    std::string       destructorError{};
+
+    struct View : webcom::View {
+        RemovingViews& model;
+        View(RemovingViews& _model)
+            : model{_model}
+        {
+            if (not model.inConstructor.empty()) {
+                model.services->removeController(model.inConstructor);
+            }
+        }
+        ~View() override {
+            if (not model.inDestructor.empty()) {
+                try {
+                    model.services->removeController(model.inDestructor);
+                } catch (std::logic_error const& e) {
+                    model.destructorError = e.what();
+                }
+            }
+        }
+    };
+};
+}
+
+TEST_CASE("removeController from a view constructor or destructor throws instead of deadlocking", "[webcom][services]") {
+    // in a child process: a deadlock is ended by the alarm and fails the test instead of hanging it
+    auto ok = succeedsInChild([] {
+        ::alarm(10);
+        auto services = webcom::Services{};
+        auto other    = webcom::Controller<Echo>{};
+        services.registerController("other", other);
+        auto uv = services.subscribe("services", [](Json::Value) {});
+
+        // the constructor removes its own controller: it would wait for its own construction
+        auto selfRemoving = webcom::Controller<RemovingViews>{RemovingViews{&services, "selfRemoving", ""}};
+        services.registerController("selfRemoving", selfRemoving);
+        auto threw = false;
+        try {
+            uv->dispatchSignalFromClient(subscribeMsg(0, "selfRemoving"));
+        } catch (std::logic_error const&) {
+            threw = true;
+        }
+
+        // the destructor runs under subscriptionMutex (here: closed by removeController)
+        auto removing = webcom::Controller<RemovingViews>{RemovingViews{&services, "", "other"}};
+        services.registerController("removing", removing);
+        uv->dispatchSignalFromClient(subscribeMsg(1, "removing"));
+        services.removeController("removing");
+        auto error = (*removing).model.destructorError;
+
+        uv.reset();
+        services.removeController("selfRemoving");
+        services.removeController("other");
+        return threw and error == R"(controller "other" can not be removed from the destructor of a view)";
+    });
+    CHECK(ok);
+}
+
 TEST_CASE("removeController races with client calls", "[webcom][services][threads]") {
     auto services = webcom::Services{};
     auto received = std::atomic<size_t>{0};

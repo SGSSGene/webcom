@@ -8,6 +8,7 @@
 #include <channel/value_mutex.h>
 #include <fmt/format.h>
 #include <mutex>
+#include <exception>
 #include <functional>
 #include <stdexcept>
 #include <string>
@@ -34,6 +35,9 @@ private:
     std::unordered_set<ServicesView*> servicesViews;
     // subscribed views currently executing a client call (nested subscriptions stack up)
     std::vector<webcom::View const*> dispatching;
+    // the failure the innermost (nested) ServicesView already reported to the client, the outer ones
+    // only rethrow it; reset by every subscribe/message (see ServicesView::reportFailure)
+    std::exception const* reportedFailure{};
 
     Controller<Services&> controller{*this};
 

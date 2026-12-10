@@ -64,9 +64,18 @@ struct ServicesView : View {
         return dynamic_cast<ClientError const*>(&_e) ? _e.what() : "internal error";
     }
 
+    // Reports a failure to the client, unless a nested ServicesView already reported it
+    void reportFailure(char const* _action, size_t _id, std::exception const& _e) {
+        if (services.reportedFailure != &_e) {
+            services.reportedFailure = &_e;
+            callBack(_action, _id, clientReason(_e));
+        }
+    }
+
     // Failures are reported to the client with subscribeFailed(id, reason) and rethrown (to be logged).
     void subscribe(size_t _id, std::string _serviceName) {
         auto g = std::lock_guard{services.subscriptionMutex};
+        services.reportedFailure = nullptr;
         if (views.contains(_id)) {
             // not reported, it would close the existing subscription on the client
             throw ClientError{"subscription id " + std::to_string(_id) + " is already in use"};
@@ -85,7 +94,7 @@ struct ServicesView : View {
             }
             views.emplace(_id, Subscription{&controller, std::move(view), Slot{subscriptionCount}});
         } catch (std::exception const& e) {
-            callBack("subscribeFailed", _id, clientReason(e));
+            reportFailure("subscribeFailed", _id, e);
             throw;
         }
     }
@@ -96,8 +105,10 @@ struct ServicesView : View {
     }
 
     // Failures are reported to the client with callFailed(id, reason) and rethrown (to be logged).
+    // A failure inside a nested "services" subscription is only reported by the nested one.
     void message(size_t id, Json::Value data) {
         auto g = std::lock_guard{services.subscriptionMutex};
+        services.reportedFailure = nullptr;
         try {
             auto iter = views.find(id);
             if (iter == views.end()) {
@@ -112,7 +123,7 @@ struct ServicesView : View {
             } pop{services.dispatching};
             ptr->dispatchSignalFromClient(data);
         } catch (std::exception const& e) {
-            callBack("callFailed", id, clientReason(e));
+            reportFailure("callFailed", id, e);
             throw;
         }
     }

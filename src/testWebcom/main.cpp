@@ -712,6 +712,23 @@ TEST_CASE("failures are reported to the client", "[webcom][services]") {
     CHECK_THROWS_AS(uv->dispatchSignalFromClient(call(0, clientCall("remove", std::string{"remover"}))), std::logic_error);
     expectLast("callFailed", 0, "internal error");
 
+    // a failure inside a nested "services" subscription is only reported by the nested one
+    uv->dispatchSignalFromClient(clientCall("unsubscribe", size_t{0}));
+    uv->dispatchSignalFromClient(clientCall("unsubscribe", size_t{1}));
+    uv->dispatchSignalFromClient(subscribeMsg(1, "services"));
+    for (auto [inner, action, reason] : {std::tuple{subscribeMsg(3, "unknown"), "subscribeFailed", R"(unknown service "unknown")"},
+                                         std::tuple{call(3, clientCall("nope")), "callFailed", "unknown subscription 3"}}) {
+        inbox.calls.clear();
+        CHECK_THROWS_AS(uv->dispatchSignalFromClient(call(1, inner)), webcom::ClientError);
+        REQUIRE(inbox.calls.size() == 1);
+        CHECK(inbox.last()["action"] == "msgToClient");
+        CHECK(inbox.last()["params"]["0"] == Json::UInt64{1});
+        auto reported = inbox.last()["params"]["1"][0];
+        CHECK(reported["action"] == action);
+        CHECK(reported["params"]["0"] == Json::UInt64{3});
+        CHECK(reported["params"]["1"] == reason);
+    }
+
     uv.reset();
     services.removeController("remover");
 }

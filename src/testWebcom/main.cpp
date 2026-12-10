@@ -340,6 +340,20 @@ bool abortsInChild(auto _f) {
     REQUIRE(::waitpid(pid, &status, 0) == pid);
     return WIFSIGNALED(status) and WTERMSIG(status) == SIGABRT;
 }
+
+// runs _f in a child process, true if it returned true and the process ended normally (no crash on teardown)
+bool succeedsInChild(auto _f) {
+    auto pid = ::fork();
+    REQUIRE(pid >= 0);
+    if (pid == 0) {
+        auto ok = _f();
+        std::fflush(nullptr);
+        ::_exit(ok ? 0 : 1);
+    }
+    int status{};
+    REQUIRE(::waitpid(pid, &status, 0) == pid);
+    return WIFEXITED(status) and WEXITSTATUS(status) == 0;
+}
 }
 
 TEST_CASE("a Controller still in use can not be destroyed", "[webcom][controller]") {
@@ -1095,6 +1109,57 @@ TEST_CASE("websocket layer", "[webcom][cndl]") {
         std::this_thread::sleep_for(10ms);
     }
     CHECK(openConnections() == 0);
+}
+
+TEST_CASE("the documented shutdown order works with open connections", "[webcom][cndl]") {
+    // in a child process: the wrong order crashes (in cndl/simplyfile) instead of failing
+    auto ok = succeedsInChild([] {
+        using namespace std::chrono_literals;
+        auto client = std::optional<WsClient>{}; // stays open until the epoll is gone
+        auto epoll  = simplyfile::Epoll{};
+        auto server = cndl::Server{epoll};
+        auto port   = freePort();
+        for (auto const& host : simplyfile::getHosts("127.0.0.1", std::to_string(port))) {
+            server.listen(host);
+        }
+        auto chat = webcom::Controller<Chat>{};
+        {
+            auto services = webcom::CndlServices{server, "/ws"};
+            services.handler.log = {};
+            services.registerController("chat", chat);
+            auto worker = std::jthread{[&](std::stop_token _stop) {
+                while (not _stop.stop_requested()) {
+                    epoll.work(1, 20);
+                }
+            }};
+            client.emplace(port, std::nullopt);
+            if (not client->upgraded() or not client->waitForText("__ctor")) {
+                return false;
+            }
+            // 1. stop the loop
+            worker.request_stop();
+            worker.join();
+            services.removeController("chat");
+        } // 2. destroying CndlServices closes all websockets
+
+        // 3. let the closing connections leave the epoll
+        auto end = std::chrono::steady_clock::now() + 2s;
+        while (std::chrono::steady_clock::now() < end) {
+            auto events = epoll.wait(16, 200);
+            if (events.empty()) {
+                break;
+            }
+            epoll.dispatch(events);
+        }
+        // the client was told
+        while (auto frame = client->readFrame(1000)) {
+            if (frame->first == 0x8) {
+                return frame->second.substr(2) == "server shutting down";
+            }
+        }
+        return false;
+    }); // 4. the epoll is destroyed
+    CHECK(ok);
 }
 
 TEST_CASE("only listed hosts are accepted", "[webcom][cndl]") {

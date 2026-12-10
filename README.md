@@ -94,9 +94,16 @@ cndlServices.removeController("chat");    // closes all subscriptions onto "chat
 ### Lifetime
 
 Views must not outlive their controller. `removeController(name)` closes every subscription onto that controller
-(the browsers are told with `unsubscribed(id)`, their adapter's `methods.onclose` is called); after it returned the controller may be destroyed. Called from a method of one of that controller's own views (e.g. a
-"close this room" command), it would destroy the running view: it throws `std::logic_error` instead and changes
-nothing. Removing *other* controllers from within a view is fine. `CndlServices` must not outlive its `cndl::Server`.
+(the browsers are told with `unsubscribed(id)`, their adapter's `methods.onclose` is called); after it returned the
+controller may be destroyed. Called from a method of one of that controller's own views (e.g. a "close this room"
+command), it would destroy the running view: it throws `std::logic_error` instead and changes nothing. Removing
+*other* controllers from within a view is fine. `CndlServices` must not outlive its `cndl::Server`.
+
+A view created directly with `Services::subscribe(name, send)` (e.g. for a non-websocket transport) is not tracked:
+`removeController` does not close it, destroy it before removing its controller. Destroying a `Controller` that is
+still registered or still has open views prints an error and terminates the program (`std::terminate`), instead of
+leaving dangling views behind; declare controllers before the `Services`/`CndlServices` they are registered at, so
+they are destroyed after it.
 
 To shut down, stop the loop, destroy `CndlServices` (it closes all websockets) and keep calling `epoll.work()` until
 the closing connections are gone: destroying the `simplyfile::Epoll` while a websocket is still in it crashes (in

@@ -52,6 +52,7 @@
       "if": "WEBCOM_BUILD_DEMO",
       "name": "exampleWebcom2",
       "type": "executable",
+      "test": true,
       "dependencies": [
         "webcom::webcom"
       ]

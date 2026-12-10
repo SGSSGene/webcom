@@ -150,9 +150,8 @@ webcom.onCTor = () => {                      // connection is ready
 };
 ```
 
-`adapter.call.<name>(...)` exists for every method the view registered, once the view's `__ctor` arrived. Calls
-made before the websocket is open are sent once it opens. Once the connection is closing or closed, every
-`adapter.call.<name>(...)` throws an `Error`; `methods.onclose` of each adapter and the `onClose` callback passed to
+`adapter.call.<name>(...)` exists for every method the view registered, once the view's `__ctor` arrived. Once the
+connection is closing or closed, every `adapter.call.<name>(...)` throws an `Error`; `methods.onclose` of each adapter and the `onClose` callback passed to
 `connectWebcom` tell when that happens. `methods.onclose` is also called when the server closes the subscription
 (e.g. `removeController`).
 

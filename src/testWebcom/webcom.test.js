@@ -73,17 +73,6 @@ function connectedChat(env, methods = {}) {
     return {webcom, ws, chat};
 }
 
-test('calls made before the socket is open are sent once it opens', () => {
-    const env = load();
-    const webcom = env.connectWebcom('ws://host/ws');
-    const ws = env.sockets[0];
-    webcom.__ctor(['ping']);
-    webcom.call.ping();
-    assert.deepEqual(ws.sent, []);
-    ws.open();
-    assert.deepEqual(ws.sentActions(), ['ping']);
-});
-
 test('subscribe, receive calls from the server and call the server', () => {
     const env = load();
     const received = [];

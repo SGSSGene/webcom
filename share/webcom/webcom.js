@@ -66,15 +66,8 @@ let connectWebcom = function(url, _onClose) {
             let action = msg.params?.["1"]?.action ?? msg.action; // the adapter's call inside msgFromClient
             throw new Error("webcom: connection is closed, can not call '" + action + "'");
         }
-        if (rObj.isOpen) {
-            rObj.ws.send(JSON.stringify(msg));
-        } else {
-            let prevFunc = rObj.ws.onopen;
-            rObj.ws.onopen = function(evt) {
-                prevFunc(evt);
-                rObj.ws.send(JSON.stringify(msg));
-            }
-        }
+        // open: every call function is created by a __ctor that arrived over the open socket
+        rObj.ws.send(JSON.stringify(msg));
     }
 
     let register__ctor = function(adapter, methodNames, send) {

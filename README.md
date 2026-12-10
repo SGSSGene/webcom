@@ -162,6 +162,7 @@ and its views are destroyed. Browsers answer pings automatically. A `pingInterva
 ```js
 let scheme = window.location.protocol === "https:" ? "wss://" : "ws://"; // https pages need wss://
 let webcom = connectWebcom(scheme + window.location.host + "/ws", onClose);
+webcom.onerror = (text) => { ... };          // errors no adapter handles (default: console.error)
 webcom.onCTor = () => {                      // connection is ready
     let chat = webcom.subscribe("chat");
     chat.methods = {                         // called by the server
@@ -169,7 +170,7 @@ webcom.onCTor = () => {                      // connection is ready
         init:   (list) => { ... },
         addMsg: (msg) => { ... },
         onclose: () => { ... },              // connection or subscription closed
-        onerror: (text) => { ... },          // subscription or a call failed (default: console.error)
+        onerror: (text) => { ... },          // subscription or a call failed (default: webcom.onerror)
     };
     // later: chat.unsubscribe(); webcom.close();
 };
@@ -178,7 +179,9 @@ webcom.onCTor = () => {                      // connection is ready
 `adapter.call.<name>(...)` exists for every method the view registered, once the view's `__ctor` arrived. Once the
 connection is closing or closed, every `adapter.call.<name>(...)` throws an `Error`; `methods.onclose` of each adapter
 and the `onClose` callback passed to `connectWebcom` tell when that happens. `methods.onclose` is also called when the
-server closes the subscription (e.g. `removeController`).
+server closes the subscription (e.g. `removeController`). Errors reported by the server go to `methods.onerror` of the
+subscription they belong to; `webcom.onerror` gets the others (e.g. a message the server dropped, `error(reason)`)
+and those of subscriptions without `methods.onerror`.
 
 ## Protocol
 

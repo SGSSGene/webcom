@@ -277,3 +277,15 @@ test('a message the server dropped is reported on the console', () => {
     ws.receive([{action: 'error', params: {'0': 'invalid message'}}]);
     assert.deepEqual(env.console, [['error', 'webcom: server dropped a message: invalid message']]);
 });
+
+test('errors no adapter handles go to webcom.onerror', () => {
+    const env = load();
+    const {webcom, ws} = connectedChat(env);
+    const errors = [];
+    webcom.onerror = (text) => errors.push(text);
+    ws.receive([{action: 'error', params: {'0': 'invalid message'}}]);
+    ws.receive([{action: 'callFailed', params: {'0': 0, '1': 'nope'}}]);    // the chat has no methods.onerror
+    ws.receive([{action: 'callFailed', params: {'0': 9, '1': 'unknown'}}]); // no such subscription
+    assert.deepEqual(errors, ['server dropped a message: invalid message', 'call failed: nope', 'call failed: unknown']);
+    assert.deepEqual(env.console, []);
+});

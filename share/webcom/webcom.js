@@ -119,10 +119,13 @@ let connectWebcom = function(url, _onClose) {
         });
     };
 
-    // errors of the server go to methods.onerror of the adapter, or the console
+    // errors of the server go to methods.onerror of the adapter, else to webcom.onerror (also those that belong to no
+    // subscription), else to the console
     let reportError = function(adapter, text) {
         if (adapter?.methods?.onerror != null) {
             adapter.methods.onerror(text);
+        } else if (rObj.onerror != null) {
+            rObj.onerror(text);
         } else {
             console.error("webcom: " + text);
         }

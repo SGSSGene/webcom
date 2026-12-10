@@ -3,6 +3,8 @@
 #pragma once
 
 #include <algorithm>
+#include <chrono>
+#include <csignal>
 #include <cndl/Route.h>
 #include <filesystem>
 #include <fstream>
@@ -79,12 +81,26 @@ struct Server {
         cndlServer.getDispatcher().addRoute(route2);
     }
 
-    void run() {
+    // serves until _stop is set (e.g. by a signal handler)
+    void run(std::sig_atomic_t volatile const& _stop) {
         for (auto const& h : simplyfile::getHosts("127.0.0.1", std::to_string(8080))) {
             cndlServer.listen(h);
         }
-        while(true) {
-            epoll.work();
+        while (not _stop) {
+            epoll.work(1, 100); // wakes up regularly, the signal may interrupt another thread
+        }
+    }
+
+    // Lets closing connections finish (until nothing happens for a moment, at most _maxDuration):
+    // a connection still in the epoll when it is destroyed would crash (cndl/simplyfile).
+    void drain(std::chrono::milliseconds _maxDuration) {
+        auto end = std::chrono::steady_clock::now() + _maxDuration;
+        while (std::chrono::steady_clock::now() < end) {
+            auto events = epoll.wait(16, 200);
+            if (events.empty()) {
+                return;
+            }
+            epoll.dispatch(events);
         }
     }
 };

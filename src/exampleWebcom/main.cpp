@@ -3,6 +3,7 @@
 #include "Server.h"
 
 #include <chrono>
+#include <csignal>
 #include <fmt/color.h>
 #include <fmt/format.h>
 #include <thread>
@@ -42,7 +43,16 @@ struct Chat : channel::value_mutex<std::vector<std::string>> {
     };
 };
 
+namespace {
+std::sig_atomic_t volatile stopRequested = false;
+}
+
 int main() {
+    // Ctrl+C (or SIGTERM) shuts the server down cleanly
+    for (auto sig : {SIGINT, SIGTERM}) {
+        std::signal(sig, [](int) { stopRequested = true; });
+    }
+
     Server server;
 
     // declared before cndlServices: destroyed after it, so their views are closed first (also on an exception)
@@ -50,26 +60,30 @@ int main() {
     auto readValueController         = webcom::Controller<webcom::widget::ReadValue<size_t>>{};
     auto readAndWriteValueController = webcom::Controller<webcom::widget::ReadAndWriteValue<size_t>>{};
 
-    // Some magic container providing the web server
-    auto cndlServices = webcom::CndlServices{server.cndlServer, "/ws"};
-    // the server only listens locally, reject pages that reach it under other names (DNS rebinding)
-    cndlServices.handler.allowedHosts = {"localhost", "127.0.0.1"};
+    {
+        // Some magic container providing the web server
+        auto cndlServices = webcom::CndlServices{server.cndlServer, "/ws"};
+        // the server only listens locally, reject pages that reach it under other names (DNS rebinding)
+        cndlServices.handler.allowedHosts = {"localhost", "127.0.0.1"};
 
-    cndlServices.registerController("chat", chatController);
-    cndlServices.registerController("readValue", readValueController);
-    cndlServices.registerController("readAndWriteValue", readAndWriteValueController);
+        cndlServices.registerController("chat", chatController);
+        cndlServices.registerController("readValue", readValueController);
+        cndlServices.registerController("readAndWriteValue", readAndWriteValueController);
 
-    // std::jthread stops and joins on destruction (before the controllers it uses are gone)
-    auto t = std::jthread{[&](std::stop_token stop) {
-        size_t x = {0};
+        // std::jthread stops and joins on destruction (before the controllers it uses are gone)
+        auto t = std::jthread{[&](std::stop_token stop) {
+            size_t x = {0};
 
-        while (not stop.stop_requested()) {
-            std::this_thread::sleep_for(std::chrono::milliseconds{100});
-            readValueController->setValue(++x);
-        }
-    }};
-    server.run();
-    cndlServices.removeController("chat");
-    cndlServices.removeController("readValue");
-    cndlServices.removeController("readAndWriteValue");
+            while (not stop.stop_requested()) {
+                std::this_thread::sleep_for(std::chrono::milliseconds{100});
+                readValueController->setValue(++x);
+            }
+        }};
+        server.run(stopRequested);
+        cndlServices.removeController("chat");
+        cndlServices.removeController("readValue");
+        cndlServices.removeController("readAndWriteValue");
+    } // destroying cndlServices closes all websockets
+    server.drain(std::chrono::seconds{2});
+    fmt::print("server stopped\n");
 }

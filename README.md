@@ -98,6 +98,10 @@ Views must not outlive their controller. `removeController(name)` closes every s
 "close this room" command), it would destroy the running view: it throws `std::logic_error` instead and changes
 nothing. Removing *other* controllers from within a view is fine. `CndlServices` must not outlive its `cndl::Server`.
 
+To shut down, stop the loop, destroy `CndlServices` (it closes all websockets) and keep calling `epoll.work()` until
+the closing connections are gone: destroying the `simplyfile::Epoll` while a websocket is still in it crashes (in
+cndl/simplyfile). `src/exampleWebcom` stops this way on Ctrl+C.
+
 ### Settings
 
 The settings `cndlServices.handler.allowedOrigins`, `allowedHosts`, `pingInterval`, `pingTimeout`, `log` and

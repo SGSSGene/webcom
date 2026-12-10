@@ -4,7 +4,7 @@
 
 #include <algorithm>
 #include <chrono>
-#include <csignal>
+#include <atomic>
 #include <cndl/Route.h>
 #include <filesystem>
 #include <fstream>
@@ -82,7 +82,7 @@ struct Server {
     }
 
     // serves until _stop is set (e.g. by a signal handler)
-    void run(std::sig_atomic_t volatile const& _stop) {
+    void run(std::atomic<bool> const& _stop) {
         for (auto const& h : simplyfile::getHosts("127.0.0.1", std::to_string(8080))) {
             cndlServer.listen(h);
         }

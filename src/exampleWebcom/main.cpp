@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: CC0-1.0
 #include "Server.h"
 
+#include <atomic>
 #include <chrono>
 #include <csignal>
 #include <fmt/color.h>
@@ -44,7 +45,9 @@ struct Chat : channel::value_mutex<std::vector<std::string>> {
 };
 
 namespace {
-std::sig_atomic_t volatile stopRequested = false;
+// set by the signal handler, which may run on any thread: a lock-free atomic (sig_atomic_t is not enough)
+std::atomic<bool> stopRequested{false};
+static_assert(std::atomic<bool>::is_always_lock_free, "used in a signal handler");
 }
 
 int main() {

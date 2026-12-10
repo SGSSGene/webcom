@@ -198,7 +198,8 @@ Every connection is a view onto the built-in `services` controller, which provid
 A connection may have at most `maxSubscriptions` (default 1000) subscriptions. The server forwards everything a
 subscribed view sends as `msgToClient(id, [calls...])`, and tells the client with `unsubscribed(id)` when it closes a
 subscription itself (`removeController`). A failed `subscribe` is answered with `subscribeFailed(id, reason)` (the
-subscription does not exist), a failed `msgFromClient` with `callFailed(id, reason)`. The reason is the message of a
+subscription does not exist), a failed `msgFromClient` with `callFailed(id, reason)`, any other dropped message
+(invalid JSON, unknown action, wrong parameters) with `error(reason)`. The reason is the message of a
 `webcom::ClientError` (thrown by webcom for invalid requests, view methods may throw it as well), other exceptions are
 reported as `"internal error"`. Every new view first sends the calls of its constructor (e.g. `init`) and then
 `__ctor(names)`, the sorted list of methods it accepts.

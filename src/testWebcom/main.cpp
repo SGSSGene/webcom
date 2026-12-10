@@ -1062,6 +1062,22 @@ TEST_CASE("websocket layer", "[webcom][cndl]") {
                          R"({"action": "msgFromClient", "params": {"0": 5, "1": {"action": "addText", "params": {"0": "x"}}}})"}) {
             client.sendText(msg);
         }
+        // each one is answered once: with error(reason), or callFailed for the subscription it names
+        client.sendText(R"({"action": "ping", "params": {}})");
+        auto answers = std::vector<std::string>{};
+        while (auto frame = client.readFrame(2000)) {
+            if (frame->second.find(R"("action":"pong")") != std::string::npos) {
+                break;
+            }
+            answers.push_back(frame->second);
+        }
+        CHECK(answers == std::vector<std::string>{
+            R"([{"action":"error","params":{"0":"invalid message"}}])",
+            R"([{"action":"error","params":{"0":"invalid message"}}])",
+            R"([{"action":"error","params":{"0":"client called invalid function"}}])",
+            R"([{"action":"error","params":{"0":"invalid parameter"}}])",
+            R"([{"action":"callFailed","params":{"0":5,"1":"unknown subscription 5"}}])",
+        });
         client.sendText(R"({"action": "subscribe", "params": {"0": 0, "1": "chat"}})");
         CHECK(client.waitForText(R"("action":"init")"));
         client.sendText(R"({"action": "ping", "params": {}})");

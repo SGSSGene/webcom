@@ -270,3 +270,10 @@ test('subscription ids of the server only match own subscriptions, not prototype
     assert.deepEqual(env.console, [['warn', 'webcom: message for unknown subscription constructor'],
                                    ['error', 'webcom: call failed: nope']]);
 });
+
+test('a message the server dropped is reported on the console', () => {
+    const env = load();
+    const {ws} = connectedChat(env);
+    ws.receive([{action: 'error', params: {'0': 'invalid message'}}]);
+    assert.deepEqual(env.console, [['error', 'webcom: server dropped a message: invalid message']]);
+});

@@ -170,6 +170,10 @@ let connectWebcom = function(url, _onClose) {
             delete rObj.dispatcher[id];
             reportError(adapter, "subscription failed: " + reason);
         },
+        error: function(reason) {
+            // the server dropped a message that belongs to no subscription
+            reportError(undefined, "server dropped a message: " + reason);
+        },
         callFailed: function(id, reason) {
             reportError(adapterOf(id), "call failed: " + reason);
         }

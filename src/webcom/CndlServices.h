@@ -246,17 +246,23 @@ struct WebSocketHandler : cndl::WebsocketHandler, std::enable_shared_from_this<W
         }
         if (std::holds_alternative<std::string_view>(msg)) {
             auto const& message = std::get<std::string_view>(msg);
+            ServicesView::reportedFailure = nullptr;
             try {
                 Json::Value node;
                 if (not parseJson(message, node) or not node.isObject()) {
-                    throw std::runtime_error("invalid message");
+                    throw ClientError("invalid message");
                 }
                 userData->dispatchSignalFromClient(node);
             } catch (std::exception const& e) {
                 // a faulty client message must not take down the server, drop it
                 logLine(fmt::format("dropped message \"{}\": {}", escapeForLog(message), escapeForLog(e.what())));
+                // the client is told, unless a subscription already reported it (subscribeFailed/callFailed)
+                if (ServicesView::reportedFailure != &e) {
+                    userData->callBack("error", ServicesView::clientReason(e));
+                }
             } catch (...) {
                 logLine(fmt::format("dropped message \"{}\"", escapeForLog(message)));
+                userData->callBack("error", std::string{"internal error"});
             }
         }
     }

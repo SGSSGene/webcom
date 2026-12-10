@@ -6,6 +6,7 @@
 #include "View.h"
 
 #include <algorithm>
+#include <exception>
 #include <fon/json.h>
 #include <memory>
 #include <mutex>
@@ -29,7 +30,16 @@ struct ServicesView : View {
         ControllerBase*       controller;
         std::unique_ptr<View> view;
         Slot                  slot;
+        std::mutex            callMutex{}; // held while the view executes a client call, one at a time
+        size_t                calls{};     // running and waiting calls (guarded by services.subscriptionMutex)
+        bool                  closing{};   // being removed, accepts no new calls (guarded by subscriptionMutex)
     };
+
+    // views executing a client call on this thread (nested subscriptions stack up)
+    static inline thread_local std::vector<View const*> dispatching;
+    // the failure the innermost (nested) ServicesView already reported to the client on this thread, the outer ones
+    // only rethrow it; reset by every subscribe/message (see reportFailure)
+    static inline thread_local std::exception const* reportedFailure{};
 
     Services& services;
     // guarded by services.subscriptionMutex
@@ -66,8 +76,8 @@ struct ServicesView : View {
 
     // Reports a failure to the client, unless a nested ServicesView already reported it
     void reportFailure(char const* _action, size_t _id, std::exception const& _e) {
-        if (services.reportedFailure != &_e) {
-            services.reportedFailure = &_e;
+        if (reportedFailure != &_e) {
+            reportedFailure = &_e;
             callBack(_action, _id, clientReason(_e));
         }
     }
@@ -75,7 +85,7 @@ struct ServicesView : View {
     // Failures are reported to the client with subscribeFailed(id, reason) and rethrown (to be logged).
     void subscribe(size_t _id, std::string _serviceName) {
         auto g = std::lock_guard{services.subscriptionMutex};
-        services.reportedFailure = nullptr;
+        reportedFailure = nullptr;
         if (views.contains(_id)) {
             // not reported, it would close the existing subscription on the client
             throw ClientError{"subscription id " + std::to_string(_id) + " is already in use"};
@@ -92,7 +102,7 @@ struct ServicesView : View {
                 // a nested "services" subscription, it counts towards the same limit
                 static_cast<ServicesView&>(*view).subscriptionCount = subscriptionCount;
             }
-            views.emplace(_id, Subscription{&controller, std::move(view), Slot{subscriptionCount}});
+            views.try_emplace(_id, &controller, std::move(view), Slot{subscriptionCount});
         } catch (std::exception const& e) {
             reportFailure("subscribeFailed", _id, e);
             throw;
@@ -100,28 +110,48 @@ struct ServicesView : View {
     }
 
     void unsubscribe(size_t _id) {
-        auto g = std::lock_guard{services.subscriptionMutex};
+        auto g = std::unique_lock{services.subscriptionMutex};
+        // a running call (from another thread) finishes first
+        services.callFinished.wait(g, [&] {
+            auto iter = views.find(_id);
+            return iter == views.end() or iter->second.calls == 0;
+        });
         views.erase(_id);
     }
 
     // Failures are reported to the client with callFailed(id, reason) and rethrown (to be logged).
     // A failure inside a nested "services" subscription is only reported by the nested one.
+    // Only the called view is locked: subscriptionMutex is released during the call.
     void message(size_t id, Json::Value data) {
-        auto g = std::lock_guard{services.subscriptionMutex};
-        services.reportedFailure = nullptr;
+        reportedFailure = nullptr;
         try {
-            auto iter = views.find(id);
-            if (iter == views.end()) {
-                throw ClientError{"unknown subscription " + std::to_string(id)};
+            Subscription* subscription{};
+            {
+                auto g = std::lock_guard{services.subscriptionMutex};
+                auto iter = views.find(id);
+                if (iter == views.end() or iter->second.closing) {
+                    throw ClientError{"unknown subscription " + std::to_string(id)};
+                }
+                // not closed while calls are running (see unsubscribe and Services::removeController)
+                subscription = &iter->second;
+                ++subscription->calls;
             }
-            auto& ptr = iter->second.view;
-            // the view must not be closed while it executes (see Services::removeController)
-            services.dispatching.push_back(ptr.get());
+            struct Finish {
+                Services& services;
+                Subscription& subscription;
+                ~Finish() {
+                    auto g = std::lock_guard{services.subscriptionMutex};
+                    --subscription.calls;
+                    services.callFinished.notify_all();
+                }
+            } finish{services, *subscription};
+
+            auto g = std::lock_guard{subscription->callMutex};
+            dispatching.push_back(subscription->view.get());
             struct Pop {
-                std::vector<webcom::View const*>& stack;
-                ~Pop() { stack.pop_back(); }
-            } pop{services.dispatching};
-            ptr->dispatchSignalFromClient(data);
+                ~Pop() { dispatching.pop_back(); }
+            } pop;
+            subscription->view->dispatchSignalFromClient(data);
         } catch (std::exception const& e) {
             reportFailure("callFailed", id, e);
             throw;
@@ -135,7 +165,7 @@ struct ServicesView : View {
 
 inline void Services::removeController(std::string_view _key) {
     // same lock order as ServicesView::subscribe: subscriptionMutex, then controllerList
-    auto g = std::lock_guard{subscriptionMutex};
+    auto g = std::unique_lock{subscriptionMutex};
     ControllerBase* controller{};
     {
         auto [guard, list] = *controllerList;
@@ -144,11 +174,12 @@ inline void Services::removeController(std::string_view _key) {
             return;
         }
         controller = iter->second;
-        // only this thread can be dispatching (others wait for subscriptionMutex);
-        // closing a view that is executing a client call would destroy it under its own feet
+        // closing a view that is executing a client call on this thread would destroy it under its own feet
+        // (calls on other threads are waited for below)
         for (auto* servicesView : servicesViews) {
             for (auto const& [id, subscription] : servicesView->views) {
-                if (subscription.controller == controller and std::ranges::contains(dispatching, subscription.view.get())) {
+                if (subscription.controller == controller
+                    and std::ranges::contains(ServicesView::dispatching, subscription.view.get())) {
                     throw std::logic_error{fmt::format("controller \"{}\" can not be removed from within one of its views", _key)};
                 }
             }
@@ -156,6 +187,24 @@ inline void Services::removeController(std::string_view _key) {
         list->erase(iter);
         --controller->registrations;
     }
+    // no new calls, the client closes its adapter
+    for (auto* servicesView : servicesViews) {
+        for (auto& [id, subscription] : servicesView->views) {
+            if (subscription.controller == controller and not subscription.closing) {
+                subscription.closing = true;
+                servicesView->callBack("unsubscribed", id);
+            }
+        }
+    }
+    // Running calls (on other threads) finish first. The subscriptions stay in their ServicesView meanwhile:
+    // a ServicesView destroyed in the meantime destroys them itself, a view never outlives the ServicesView it sends to.
+    callFinished.wait(g, [&] {
+        return std::ranges::none_of(servicesViews, [&](auto* _servicesView) {
+            return std::ranges::any_of(_servicesView->views, [&](auto const& _entry) {
+                return _entry.second.controller == controller and _entry.second.calls > 0;
+            });
+        });
+    });
     // destroyed after the loop, a closed view may itself be a ServicesView (changing servicesViews)
     auto closed = std::vector<std::unique_ptr<webcom::View>>{};
     for (auto* servicesView : servicesViews) {
@@ -164,7 +213,6 @@ inline void Services::removeController(std::string_view _key) {
                 return false;
             }
             closed.push_back(std::move(_entry.second.view));
-            servicesView->callBack("unsubscribed", _entry.first); // the client closes its adapter
             return true;
         });
     }

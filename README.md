@@ -115,6 +115,18 @@ The settings `cndlServices.handler.allowedOrigins`, `allowedHosts`, `pingInterva
 `cndlServices.maxSubscriptions` are plain members read without synchronisation: set them before the thread running
 `epoll.work()` starts (or from that thread), not while connections are being handled.
 
+### Threads
+
+Only the called view is locked while it executes a client call: each view (and each connection) handles one call at a
+time, different views run concurrently when `epoll.work()` runs on several threads. A slow method only delays the
+calls of its own connection. Views of the same controller share the model, protect it (e.g. with a
+`channel::value_mutex`, as `Chat` above), also against calls from the server side (`callAll`, `chat->addText(...)`
+from another thread). `handler.log` may be called from several threads at once.
+
+`unsubscribe` and `removeController` wait for a call that is running on an affected view. A view method that removes a
+controller therefore waits for calls on that controller's views; two views that remove each other's controllers at
+the same time deadlock.
+
 ### Origin check
 
 Websocket upgrades from foreign web pages are rejected (cross-site websocket hijacking): a browser request is

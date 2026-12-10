@@ -26,6 +26,7 @@ using webcom::detail::toJsonString;
 #include <csignal>
 #include <cstdio>
 #include <chrono>
+#include <condition_variable>
 #include <mutex>
 #include <optional>
 #include <stdexcept>
@@ -731,6 +732,91 @@ TEST_CASE("failures are reported to the client", "[webcom][services]") {
 
     uv.reset();
     services.removeController("remover");
+}
+
+namespace {
+// a view method that blocks until it is released
+struct Gate {
+    std::mutex              mutex;
+    std::condition_variable cv;
+    bool                    entered{false};
+    bool                    open{false};
+
+    void enterAndWait() {
+        auto g = std::unique_lock{mutex};
+        entered = true;
+        cv.notify_all();
+        cv.wait(g, [&] { return open; });
+    }
+    void waitEntered() {
+        auto g = std::unique_lock{mutex};
+        cv.wait(g, [&] { return entered; });
+    }
+    void release() {
+        auto g = std::lock_guard{mutex};
+        open = true;
+        cv.notify_all();
+    }
+};
+
+struct Blocking {
+    Gate* gate;
+
+    struct View : webcom::View {
+        Blocking& model;
+        View(Blocking& _model)
+            : model{_model}
+        {
+            registerMethod("block", &View::block);
+            registerMethod("noop",  &View::noop);
+        }
+        void block() { model.gate->enterAndWait(); }
+        void noop() {}
+    };
+};
+}
+
+TEST_CASE("client calls only lock the called view", "[webcom][services][threads]") {
+    using namespace std::chrono_literals;
+    auto services = webcom::Services{};
+    auto gate     = Gate{};
+    auto blocking = webcom::Controller<Blocking>{Blocking{&gate}};
+    services.registerController("blocking", blocking);
+    auto call = [](size_t _id, Json::Value _call) { return clientCall("msgFromClient", _id, std::move(_call)); };
+
+    auto a = services.subscribe("services", [](Json::Value) {}); // two connections
+    auto b = services.subscribe("services", [](Json::Value) {});
+    a->dispatchSignalFromClient(subscribeMsg(0, "blocking"));
+    a->dispatchSignalFromClient(subscribeMsg(1, "blocking"));
+    b->dispatchSignalFromClient(subscribeMsg(0, "blocking"));
+
+    auto blocked = std::jthread{[&] { a->dispatchSignalFromClient(call(0, clientCall("block"))); }};
+    gate.waitEntered();
+
+    // other views, of the same and of other connections, are not blocked
+    b->dispatchSignalFromClient(call(0, clientCall("noop")));
+    a->dispatchSignalFromClient(call(1, clientCall("noop")));
+    b->dispatchSignalFromClient(subscribeMsg(1, "blocking"));
+
+    // closing the busy view waits for its call
+    auto done   = std::atomic<bool>{false};
+    auto closer = std::jthread{};
+    SECTION("removeController") {
+        closer = std::jthread{[&] { services.removeController("blocking"); done = true; }};
+    }
+    SECTION("unsubscribe") {
+        closer = std::jthread{[&] { a->dispatchSignalFromClient(clientCall("unsubscribe", size_t{0})); done = true; }};
+    }
+    std::this_thread::sleep_for(50ms);
+    CHECK_FALSE(done);
+    gate.release();
+    closer.join();
+    blocked.join();
+    CHECK(done);
+
+    a.reset();
+    b.reset();
+    services.removeController("blocking");
 }
 
 TEST_CASE("removeController races with client calls", "[webcom][services][threads]") {

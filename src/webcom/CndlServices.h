@@ -22,6 +22,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -70,12 +71,18 @@ inline auto normalizeOrigin(std::string_view _origin) -> std::string {
 }
 
 struct WebSocketHandler : cndl::WebsocketHandler, std::enable_shared_from_this<WebSocketHandler> {
-    using UserData = std::unique_ptr<View>;
+    // the view of a websocket, it handles one message at a time
+    struct Connection {
+        std::mutex            mutex; // held while the view executes a message
+        std::unique_ptr<View> view;
+    };
+    using UserData = std::shared_ptr<Connection>;
 
     using Websocket = cndl::Websocket;
     using Request   = cndl::Request;
     std::unordered_map<Websocket*, UserData> cndlUserData;
     Services* services; // nullptr once the owning CndlServices is destroyed (see detach)
+    // guards cndlUserData and services, not held while a message is dispatched (connections run concurrently);
     // recursive: detach closes the websockets while holding it, which calls onClose
     std::recursive_mutex mutex;
 
@@ -98,8 +105,8 @@ struct WebSocketHandler : cndl::WebsocketHandler, std::enable_shared_from_this<W
     std::chrono::milliseconds pingInterval{10'000};
     std::chrono::milliseconds pingTimeout{5'000};
 
-    // receives connection events and dropped client messages (client controlled text is escaped);
-    // set to an empty function to disable logging
+    // receives connection events and dropped client messages (client controlled text is escaped), possibly from
+    // several threads at once; set to an empty function to disable logging
     std::function<void(std::string_view)> log = [](std::string_view _msg) {
         fmt::print(stderr, "webcom: {}\n", _msg);
     };
@@ -114,20 +121,30 @@ struct WebSocketHandler : cndl::WebsocketHandler, std::enable_shared_from_this<W
         : services {&_services}
     {}
 
+    // destroys the view of a connection, after a running message is done
+    static void closeConnection(UserData const& _connection) {
+        auto g = std::lock_guard{_connection->mutex};
+        _connection->view.reset();
+    }
+
     // Called when the owning CndlServices is destroyed: closes all websockets and destroys their views.
     // The websockets own this handler (see onOpen), it stays alive until the last one is gone.
     void detach() {
-        auto g = std::lock_guard{mutex};
-        services = nullptr;
-        auto sockets = std::vector<Websocket*>{};
-        for (auto const& [ws, view] : cndlUserData) {
-            sockets.push_back(ws);
+        auto connections = decltype(cndlUserData){};
+        {
+            auto g = std::lock_guard{mutex};
+            services = nullptr;
+            // also the views whose onClose is still pending on another thread (it finds nothing anymore)
+            connections = std::exchange(cndlUserData, {});
+            for (auto const& [ws, connection] : connections) {
+                // still alive: its onClose (which needs 'mutex') has not returned yet
+                ws->close(Websocket::CloseCode::going_away, "server shutting down");
+            }
         }
-        for (auto ws : sockets) {
-            // still alive: its onClose (which needs 'mutex') has not returned yet
-            ws->close(Websocket::CloseCode::going_away, "server shutting down");
+        // not under 'mutex', waits for running messages
+        for (auto const& [ws, connection] : connections) {
+            closeConnection(connection);
         }
-        cndlUserData.clear(); // views whose onClose is still pending on another thread
     }
 
     // Rejects websocket upgrades from foreign web pages (cross-site websocket hijacking).
@@ -192,7 +209,9 @@ struct WebSocketHandler : cndl::WebsocketHandler, std::enable_shared_from_this<W
                     auto msg = toJsonString(node);
                     ws.send(msg);
                 });
-                cndlUserData.try_emplace(&ws, std::move(view));
+                auto connection = std::make_shared<Connection>();
+                connection->view = std::move(view);
+                cndlUserData.try_emplace(&ws, std::move(connection));
             } catch (std::exception const& e) {
                 // e.g. "services" was removed; cndl would answer with http after the upgrade, close properly instead
                 logLine(fmt::format("could not open connection: {}", escapeForLog(e.what())));
@@ -208,14 +227,23 @@ struct WebSocketHandler : cndl::WebsocketHandler, std::enable_shared_from_this<W
         logLine("new connection");
     }
 
+    // Only this connection is locked, messages of different connections are handled concurrently.
     void onMessage([[maybe_unused]] Websocket& ws, [[maybe_unused]] AnyMessage msg) override {
-        auto g = std::lock_guard{mutex};
-        auto iter = cndlUserData.find(&ws);
-        if (iter == cndlUserData.end()) {
-            // no view for this socket (onOpen failed or connection already closed)
-            return;
+        auto connection = UserData{};
+        {
+            auto g = std::lock_guard{mutex};
+            auto iter = cndlUserData.find(&ws);
+            if (iter == cndlUserData.end()) {
+                // no view for this socket (onOpen failed or connection already closed)
+                return;
+            }
+            connection = iter->second;
         }
-        auto& userData = iter->second;
+        auto g = std::lock_guard{connection->mutex};
+        auto& userData = connection->view;
+        if (not userData) {
+            return; // closed meanwhile
+        }
         if (std::holds_alternative<std::string_view>(msg)) {
             auto const& message = std::get<std::string_view>(msg);
             try {
@@ -235,9 +263,17 @@ struct WebSocketHandler : cndl::WebsocketHandler, std::enable_shared_from_this<W
 
 
     void onClose(Websocket& ws) override {
-        auto g = std::lock_guard{mutex};
+        auto connection = UserData{};
+        {
+            auto g = std::lock_guard{mutex};
+            if (auto node = cndlUserData.extract(&ws)) {
+                connection = std::move(node.mapped());
+            }
+        }
         logLine("close connection");
-        cndlUserData.erase(&ws);
+        if (connection) {
+            closeConnection(connection); // not under 'mutex', waits for a running message
+        }
     }
 
 };

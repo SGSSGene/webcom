@@ -6,16 +6,15 @@
 #include "View.h"
 
 #include <channel/value_mutex.h>
+#include <condition_variable>
 #include <fmt/format.h>
 #include <mutex>
-#include <exception>
 #include <functional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 #include <unordered_map>
 #include <unordered_set>
-#include <vector>
 
 namespace webcom {
 
@@ -29,15 +28,13 @@ public:
 private:
     friend ServicesView;
 
-    // guards servicesViews and the subscriptions of every ServicesView
+    // guards servicesViews and the subscriptions of every ServicesView; it is not held while a view executes a
+    // client call, calls onto different views run concurrently (each view handles one call at a time)
     // (recursive: a subscription to "services" creates a ServicesView while holding it)
     std::recursive_mutex subscriptionMutex;
+    // notified (under subscriptionMutex) when a subscribed view finished a client call
+    std::condition_variable_any callFinished;
     std::unordered_set<ServicesView*> servicesViews;
-    // subscribed views currently executing a client call (nested subscriptions stack up)
-    std::vector<webcom::View const*> dispatching;
-    // the failure the innermost (nested) ServicesView already reported to the client, the outer ones
-    // only rethrow it; reset by every subscribe/message (see ServicesView::reportFailure)
-    std::exception const* reportedFailure{};
 
     Controller<Services&> controller{*this};
 
@@ -56,8 +53,8 @@ public:
     // read without synchronisation, set it before clients are served (see WebSocketHandler's settings)
     size_t maxSubscriptions{1000};
 
-    // Removes the controller and closes all subscriptions onto it,
-    // afterwards the controller may be destroyed.
+    // Removes the controller and closes all subscriptions onto it, afterwards the controller may be destroyed.
+    // Waits for client calls that are running on its views (on other threads).
     // Throws std::logic_error (and changes nothing) if called from a method of one of the controller's views.
     void removeController(std::string_view _key);
 

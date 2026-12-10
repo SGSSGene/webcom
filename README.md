@@ -26,8 +26,9 @@ ctest --test-dir build
 | `WEBCOM_USE_REFLECTION` | `OFF`              | use C++26 reflection (`-freflection`), enables `registerAllMethods()` |
 
 The tests are additionally built in the other reflection mode (`testWebcomReflection` /
-`testWebcomNoReflection`) when possible. `exampleWebcom` serves a demo page at `http://127.0.0.1:8080/`, `exampleWebcom2` prints
-the messages of a client connection driven by hand (the protocol, without a websocket).
+`testWebcomNoReflection`) when possible. `exampleWebcom` serves a demo page at `http://127.0.0.1:8080/`,
+`exampleWebcom2` prints the messages of a client connection driven by hand (the protocol, without a websocket); it
+also runs as a test.
 
 ## Server side
 
@@ -174,9 +175,9 @@ webcom.onCTor = () => {                      // connection is ready
 ```
 
 `adapter.call.<name>(...)` exists for every method the view registered, once the view's `__ctor` arrived. Once the
-connection is closing or closed, every `adapter.call.<name>(...)` throws an `Error`; `methods.onclose` of each adapter and the `onClose` callback passed to
-`connectWebcom` tell when that happens. `methods.onclose` is also called when the server closes the subscription
-(e.g. `removeController`).
+connection is closing or closed, every `adapter.call.<name>(...)` throws an `Error`; `methods.onclose` of each adapter
+and the `onClose` callback passed to `connectWebcom` tell when that happens. `methods.onclose` is also called when the
+server closes the subscription (e.g. `removeController`).
 
 ## Protocol
 
@@ -189,16 +190,18 @@ Every connection is a view onto the built-in `services` controller, which provid
 
 | Call (browser → server)               | Meaning                                                         |
 |---------------------------------------|-----------------------------------------------------------------|
-| `subscribe(id, serviceName)`          | open a view onto a registered controller under a client chosen `id`, at most `maxSubscriptions` (default 1000) per connection |
+| `subscribe(id, serviceName)`          | open a view onto a registered controller under a client chosen `id` |
 | `unsubscribe(id)`                     | close it                                                        |
 | `msgFromClient(id, call)`             | forward `call` (`{"action", "params"}`) to the view `id`        |
 | `ping()`                              | answered with `pong()`                                          |
 
-The server forwards everything a subscribed view sends as `msgToClient(id, [calls...])`. A failed `subscribe` is
-answered with `subscribeFailed(id, reason)` (the subscription does not exist), a failed `msgFromClient` with
-`callFailed(id, reason)`, a subscription closed by the server (`removeController`) with `unsubscribed(id)`. The reason is the message of a `webcom::ClientError` (thrown by webcom for invalid requests,
-view methods may throw it as well), other exceptions are reported as `"internal error"`. Every new view first sends
-the calls of its constructor (e.g. `init`) and then `__ctor(names)`, the sorted list of methods it accepts.
+A connection may have at most `maxSubscriptions` (default 1000) subscriptions. The server forwards everything a
+subscribed view sends as `msgToClient(id, [calls...])`, and tells the client with `unsubscribed(id)` when it closes a
+subscription itself (`removeController`). A failed `subscribe` is answered with `subscribeFailed(id, reason)` (the
+subscription does not exist), a failed `msgFromClient` with `callFailed(id, reason)`. The reason is the message of a
+`webcom::ClientError` (thrown by webcom for invalid requests, view methods may throw it as well), other exceptions are
+reported as `"internal error"`. Every new view first sends the calls of its constructor (e.g. `init`) and then
+`__ctor(names)`, the sorted list of methods it accepts.
 
 ## License
 

@@ -83,28 +83,58 @@ struct ServicesView : View {
     }
 
     // Failures are reported to the client with subscribeFailed(id, reason) and rethrown (to be logged).
+    // The view is constructed without holding subscriptionMutex (see Services::constructing).
     void subscribe(size_t _id, std::string _serviceName) {
-        auto g = std::lock_guard{services.subscriptionMutex};
         reportedFailure = nullptr;
-        if (views.contains(_id)) {
-            // not reported, it would close the existing subscription on the client
-            throw ClientError{"subscription id " + std::to_string(_id) + " is already in use"};
-        }
-        try {
+        auto idInUse = [&] {
+            // not reported with subscribeFailed, it would close the existing subscription on the client
+            return ClientError{"subscription id " + std::to_string(_id) + " is already in use"};
+        };
+        auto checkLimit = [&] {
             if (*subscriptionCount >= services.maxSubscriptions) {
                 throw ClientError{"too many subscriptions"};
             }
-            auto& controller = services.findController(_serviceName);
-            auto view = controller.makeView([this, _id](Json::Value _node) {
+        };
+        auto construction = std::unique_ptr<Services::Construction>{};
+        {
+            auto g = std::lock_guard{services.subscriptionMutex};
+            if (views.contains(_id)) {
+                throw idInUse();
+            }
+            try {
+                checkLimit();
+                construction = std::make_unique<Services::Construction>(services, &services.findController(_serviceName));
+            } catch (std::exception const& e) {
+                reportFailure("subscribeFailed", _id, e);
+                throw;
+            }
+        }
+        auto controller = construction->controller;
+        auto report = true;
+        try {
+            auto view = controller->makeView([this, _id](Json::Value _node) {
                 callBack("msgToClient", _id, _node);
             });
-            if (&controller == &services.controller) {
+            if (controller == &services.controller) {
                 // a nested "services" subscription, it counts towards the same limit
                 static_cast<ServicesView&>(*view).subscriptionCount = subscriptionCount;
             }
-            views.try_emplace(_id, &controller, std::move(view), Slot{subscriptionCount});
+            auto g = std::lock_guard{services.subscriptionMutex};
+            // checked again, things may have changed meanwhile (on another thread)
+            if (views.contains(_id)) {
+                report = false;
+                throw idInUse();
+            }
+            checkLimit();
+            if (&services.findController(_serviceName) != controller) {
+                throw ClientError{fmt::format("unknown service \"{}\"", _serviceName)}; // removed meanwhile
+            }
+            views.try_emplace(_id, controller, std::move(view), Slot{subscriptionCount});
+            // on failure the view is destroyed before 'construction' (not under subscriptionMutex)
         } catch (std::exception const& e) {
-            reportFailure("subscribeFailed", _id, e);
+            if (report) {
+                reportFailure("subscribeFailed", _id, e);
+            }
             throw;
         }
     }
@@ -198,8 +228,9 @@ inline void Services::removeController(std::string_view _key) {
     }
     // Running calls (on other threads) finish first. The subscriptions stay in their ServicesView meanwhile:
     // a ServicesView destroyed in the meantime destroys them itself, a view never outlives the ServicesView it sends to.
+    // Views being constructed (without subscriptionMutex) are done first as well.
     callFinished.wait(g, [&] {
-        return std::ranges::none_of(servicesViews, [&](auto* _servicesView) {
+        return not constructing.contains(controller) and std::ranges::none_of(servicesViews, [&](auto* _servicesView) {
             return std::ranges::any_of(_servicesView->views, [&](auto const& _entry) {
                 return _entry.second.controller == controller and _entry.second.calls > 0;
             });

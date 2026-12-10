@@ -32,8 +32,32 @@ private:
     // client call, calls onto different views run concurrently (each view handles one call at a time)
     // (recursive: a subscription to "services" creates a ServicesView while holding it)
     std::recursive_mutex subscriptionMutex;
-    // notified (under subscriptionMutex) when a subscribed view finished a client call
+    // notified (under subscriptionMutex) when a subscribed view finished a client call or a view was constructed
     std::condition_variable_any callFinished;
+    // views being constructed per controller (guarded by subscriptionMutex): a view is constructed without holding
+    // subscriptionMutex (its constructor may lock the model, which a view method may hold while calling
+    // removeController or subscribe), removeController waits for them instead
+    std::unordered_map<ControllerBase*, size_t> constructing;
+
+    // counts a view of _controller as being constructed for as long as it exists; created under subscriptionMutex
+    struct Construction {
+        Services&       services;
+        ControllerBase* controller;
+        Construction(Services& _services, ControllerBase* _controller)
+            : services{_services}
+            , controller{_controller}
+        {
+            ++services.constructing[controller];
+        }
+        Construction(Construction const&) = delete;
+        ~Construction() {
+            auto g = std::lock_guard{services.subscriptionMutex};
+            if (--services.constructing[controller] == 0) {
+                services.constructing.erase(controller);
+            }
+            services.callFinished.notify_all();
+        }
+    };
     std::unordered_set<ServicesView*> servicesViews;
 
     Controller<Services&> controller{*this};
@@ -91,11 +115,15 @@ public:
     }
 
     // Creates a view onto a registered controller.
-    // Holds subscriptionMutex, so a concurrent removeController can not destroy the controller meanwhile.
-    // The view is not tracked by removeController, it must be destroyed before its controller is removed.
+    // A concurrent removeController waits until the view is constructed (it is not constructed under
+    // subscriptionMutex). The view is not tracked by removeController, it must be destroyed before its controller is
+    // removed.
     auto subscribe(std::string_view _serviceName, SendCB _send) -> std::unique_ptr<webcom::View> {
-        auto g = std::lock_guard{subscriptionMutex};
-        return findController(_serviceName).makeView(std::move(_send));
+        auto construction = [&] {
+            auto g = std::lock_guard{subscriptionMutex};
+            return std::make_unique<Construction>(*this, &findController(_serviceName));
+        }();
+        return construction->controller->makeView(std::move(_send));
     }
 };
 

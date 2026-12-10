@@ -833,6 +833,39 @@ TEST_CASE("client calls only lock the called view", "[webcom][services][threads]
     services.removeController("blocking");
 }
 
+TEST_CASE("a model lock held while removing a controller does not deadlock with a subscription", "[webcom][services][threads]") {
+    // in a child process: a deadlock is ended by the alarm and fails the test instead of hanging it
+    auto ok = succeedsInChild([] {
+        using namespace std::chrono_literals;
+        ::alarm(10);
+        auto services = webcom::Services{};
+        auto model    = Chat{};
+        auto chat     = webcom::Controller<Chat&>{model};
+        auto other    = webcom::Controller<Echo>{};
+        services.registerController("chat", chat);
+        services.registerController("other", other);
+        auto uv = services.subscribe("services", [](Json::Value) {});
+
+        auto locked = std::atomic<bool>{false};
+        auto remover = std::jthread{[&] {
+            // e.g. a view method that changes the model and removes a controller
+            auto [g, list] = *model;
+            locked = true;
+            std::this_thread::sleep_for(100ms); // the subscription below waits for the model meanwhile
+            services.removeController("other");
+        }};
+        while (not locked) {
+            std::this_thread::yield();
+        }
+        uv->dispatchSignalFromClient(subscribeMsg(0, "chat")); // its view's constructor locks the model
+        remover.join();
+        uv.reset();
+        services.removeController("chat");
+        return true;
+    });
+    CHECK(ok);
+}
+
 TEST_CASE("removeController races with client calls", "[webcom][services][threads]") {
     auto services = webcom::Services{};
     auto received = std::atomic<size_t>{0};

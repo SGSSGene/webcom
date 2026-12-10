@@ -107,9 +107,8 @@ still registered or still has open views prints an error and terminates the prog
 leaving dangling views behind; declare controllers before the `Services`/`CndlServices` they are registered at, so
 they are destroyed after it.
 
-To shut down, stop the loop, destroy `CndlServices` (it closes all websockets) and keep calling `epoll.work()` until
-the closing connections are gone: destroying the `simplyfile::Epoll` while a websocket is still in it crashes (in
-cndl/simplyfile). `src/exampleWebcom` stops this way on Ctrl+C.
+To shut down, stop the loop and destroy `CndlServices` (it closes all websockets, the browsers get "server shutting
+down"), then the server and the epoll. `src/exampleWebcom` stops this way on Ctrl+C.
 
 ### Settings
 

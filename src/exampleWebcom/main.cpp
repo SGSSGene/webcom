@@ -87,6 +87,5 @@ int main() {
         cndlServices.removeController("readValue");
         cndlServices.removeController("readAndWriteValue");
     } // destroying cndlServices closes all websockets
-    server.drain(std::chrono::seconds{2});
     fmt::print("server stopped\n");
 }

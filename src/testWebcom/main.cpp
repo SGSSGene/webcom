@@ -1224,19 +1224,18 @@ TEST_CASE("websocket layer", "[webcom][cndl]") {
     CHECK(openConnections() == 0);
 }
 
-TEST_CASE("the documented shutdown order works with open connections", "[webcom][cndl]") {
-    // in a child process: the wrong order crashes (in cndl/simplyfile) instead of failing
+TEST_CASE("shutting down with open connections", "[webcom][cndl]") {
+    // in a child process: a crash on teardown fails the test instead of ending all tests
     auto ok = succeedsInChild([] {
-        using namespace std::chrono_literals;
-        auto client = std::optional<WsClient>{}; // stays open until the epoll is gone
-        auto epoll  = simplyfile::Epoll{};
-        auto server = cndl::Server{epoll};
-        auto port   = freePort();
-        for (auto const& host : simplyfile::getHosts("127.0.0.1", std::to_string(port))) {
-            server.listen(host);
-        }
-        auto chat = webcom::Controller<Chat>{};
+        auto client = std::optional<WsClient>{}; // stays open until the server is gone
         {
+            auto epoll  = simplyfile::Epoll{};
+            auto server = cndl::Server{epoll};
+            auto port   = freePort();
+            for (auto const& host : simplyfile::getHosts("127.0.0.1", std::to_string(port))) {
+                server.listen(host);
+            }
+            auto chat     = webcom::Controller<Chat>{};
             auto services = webcom::CndlServices{server, "/ws"};
             services.handler.log = {};
             services.registerController("chat", chat);
@@ -1249,21 +1248,11 @@ TEST_CASE("the documented shutdown order works with open connections", "[webcom]
             if (not client->upgraded() or not client->waitForText("__ctor")) {
                 return false;
             }
-            // 1. stop the loop
-            worker.request_stop();
+            worker.request_stop(); // stop the loop
             worker.join();
             services.removeController("chat");
-        } // 2. destroying CndlServices closes all websockets
+        } // CndlServices closes all websockets, then the server and the epoll are destroyed
 
-        // 3. let the closing connections leave the epoll
-        auto end = std::chrono::steady_clock::now() + 2s;
-        while (std::chrono::steady_clock::now() < end) {
-            auto events = epoll.wait(16, 200);
-            if (events.empty()) {
-                break;
-            }
-            epoll.dispatch(events);
-        }
         // the client was told
         while (auto frame = client->readFrame(1000)) {
             if (frame->first == 0x8) {
@@ -1271,7 +1260,7 @@ TEST_CASE("the documented shutdown order works with open connections", "[webcom]
             }
         }
         return false;
-    }); // 4. the epoll is destroyed
+    });
     CHECK(ok);
 }
 

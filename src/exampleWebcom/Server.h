@@ -3,7 +3,6 @@
 #pragma once
 
 #include <algorithm>
-#include <chrono>
 #include <atomic>
 #include <cndl/Route.h>
 #include <filesystem>
@@ -88,19 +87,6 @@ struct Server {
         }
         while (not _stop) {
             epoll.work(1, 100); // wakes up regularly, the signal may interrupt another thread
-        }
-    }
-
-    // Lets closing connections finish (until nothing happens for a moment, at most _maxDuration):
-    // a connection still in the epoll when it is destroyed would crash (cndl/simplyfile).
-    void drain(std::chrono::milliseconds _maxDuration) {
-        auto end = std::chrono::steady_clock::now() + _maxDuration;
-        while (std::chrono::steady_clock::now() < end) {
-            auto events = epoll.wait(16, 200);
-            if (events.empty()) {
-                return;
-            }
-            epoll.dispatch(events);
         }
     }
 };

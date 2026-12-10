@@ -271,3 +271,13 @@ test('a subscription closed by the server is dropped and its onclose called once
     assert.equal(connectionClosed, 1);
     assert.deepEqual(env.console, []);
 });
+
+test('subscription ids of the server only match own subscriptions, not prototype members', () => {
+    const env = load();
+    const {ws} = connectedChat(env);
+    ws.receive([msgToClient('constructor', [{action: 'addMsg', params: {'0': 'x'}}])]);
+    ws.receive([{action: 'callFailed', params: {'0': 'toString', '1': 'nope'}}]);
+    ws.receive([{action: 'unsubscribed', params: {'0': '__proto__'}}]);
+    assert.deepEqual(env.console, [['warn', 'webcom: message for unknown subscription constructor'],
+                                   ['error', 'webcom: call failed: nope']]);
+});

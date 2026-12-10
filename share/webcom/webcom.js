@@ -135,6 +135,11 @@ let connectWebcom = function(url, _onClose) {
         }
     };
 
+    // the adapter of a subscription id sent by the server (only own entries, never prototype members)
+    let adapterOf = function(id) {
+        return Object.hasOwn(rObj.dispatcher, id) ? rObj.dispatcher[id] : undefined;
+    };
+
     rObj.methods = {
         __ctor: function() {
             rObj.pingInterval = setInterval(function() {
@@ -147,8 +152,8 @@ let connectWebcom = function(url, _onClose) {
             }
         },
         msgToClient: function(id, list) {
-            if (id in rObj.dispatcher) {
-                let adapter = rObj.dispatcher[id];
+            let adapter = adapterOf(id);
+            if (adapter !== undefined) {
                 for (let e of list) {
                     dispatch(e, adapter);
                 }
@@ -161,19 +166,19 @@ let connectWebcom = function(url, _onClose) {
         },
         unsubscribed: function(id) {
             // the server closed the subscription (e.g. its controller was removed)
-            let adapter = rObj.dispatcher[id];
+            let adapter = adapterOf(id);
             delete rObj.dispatcher[id];
             if (adapter?.methods?.onclose != null) {
                 adapter.methods.onclose();
             }
         },
         subscribeFailed: function(id, reason) {
-            let adapter = rObj.dispatcher[id];
+            let adapter = adapterOf(id);
             delete rObj.dispatcher[id];
             reportError(adapter, "subscription failed: " + reason);
         },
         callFailed: function(id, reason) {
-            reportError(rObj.dispatcher[id], "call failed: " + reason);
+            reportError(adapterOf(id), "call failed: " + reason);
         }
     };
     return rObj;

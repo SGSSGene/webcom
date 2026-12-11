@@ -119,10 +119,12 @@ The settings `cndlServices.handler.allowedOrigins`, `allowedHosts`, `pingInterva
 ### Threads
 
 Only the called view is locked while it executes a client call: each view (and each connection) handles one call at a
-time, different views run concurrently when `epoll.work()` runs on several threads. A slow method only delays the
-calls of its own connection. Views of the same controller share the model, protect it (e.g. with a
-`channel::value_mutex`, as `Chat` above), also against calls from the server side (`callAll`, `chat->addText(...)`
-from another thread). `handler.log` may be called from several threads at once.
+time, different views run concurrently when `epoll.work()` runs on several threads. With a single thread running
+`epoll.work()` (as above and in the examples) everything runs one after another: a slow method blocks all
+connections, including their pings. Run `epoll.work()` on several threads (e.g. a few `std::jthread`s calling it in a
+loop), then a slow method only delays the calls of its own connection. Views of the same controller share the
+model, protect it (e.g. with a `channel::value_mutex`, as `Chat` above), also against calls from the server side
+(`callAll`, `chat->addText(...)` from another thread). `handler.log` may be called from several threads at once.
 
 `unsubscribe` and `removeController` wait for a call that is running on an affected view. A view method that removes a
 controller therefore waits for calls on that controller's views; two views that remove each other's controllers at

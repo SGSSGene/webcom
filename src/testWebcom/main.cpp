@@ -931,6 +931,76 @@ TEST_CASE("removeController from a view constructor or destructor throws instead
     CHECK(ok);
 }
 
+namespace {
+// a model whose views block in their constructor until released
+struct SlowViews {
+    Gate* gate;
+    bool  block{false}; // not for the controller's own view
+
+    struct View : webcom::View {
+        View(SlowViews& _model) {
+            if (_model.block) {
+                _model.gate->enterAndWait();
+            }
+            callBack("init");
+        }
+    };
+};
+}
+
+TEST_CASE("the id and slot of a subscription are reserved while its view is constructed", "[webcom][services][threads]") {
+    auto services = webcom::Services{};
+    services.maxSubscriptions = 1;
+    auto gate  = Gate{};
+    auto model = SlowViews{&gate};
+    auto slow  = webcom::Controller<SlowViews&>{model};
+    model.block = true;
+    services.registerController("slow", slow);
+
+    auto mutex = std::mutex{};
+    auto calls = std::vector<Json::Value>{};
+    auto uv = services.subscribe("services", [&](Json::Value _node) {
+        auto g = std::lock_guard{mutex};
+        for (auto const& c : _node) {
+            calls.push_back(c);
+        }
+    });
+    auto received = [&] {
+        auto g = std::lock_guard{mutex};
+        return std::exchange(calls, {});
+    };
+    received(); // the services' own __ctor
+
+    auto constructing = std::jthread{[&] { uv->dispatchSignalFromClient(subscribeMsg(0, "slow")); }};
+    gate.waitEntered();
+
+    // the id is in use: not reported (it would close the subscription on the client), nothing reaches id 0
+    CHECK_THROWS_AS(uv->dispatchSignalFromClient(subscribeMsg(0, "slow")), webcom::ClientError);
+    CHECK(received().empty());
+    // the slot is taken
+    CHECK_THROWS_AS(uv->dispatchSignalFromClient(subscribeMsg(1, "slow")), webcom::ClientError);
+    auto failed = received();
+    REQUIRE(failed.size() == 1);
+    CHECK(failed[0]["action"] == "subscribeFailed");
+    CHECK(failed[0]["params"]["1"] == "too many subscriptions");
+
+    gate.release();
+    constructing.join();
+    // only the one view talked to the client: its init and __ctor
+    auto actions = std::vector<std::string>{};
+    for (auto const& c : received()) {
+        CHECK(c["action"] == "msgToClient");
+        CHECK(c["params"]["0"] == Json::UInt64{0});
+        for (auto const& inner : c["params"]["1"]) {
+            actions.push_back(inner["action"].asString());
+        }
+    }
+    CHECK(actions == std::vector<std::string>{"init", "__ctor"});
+
+    uv.reset();
+    services.removeController("slow");
+}
+
 TEST_CASE("removeController races with client calls", "[webcom][services][threads]") {
     auto services = webcom::Services{};
     auto received = std::atomic<size_t>{0};

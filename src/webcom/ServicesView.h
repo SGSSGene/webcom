@@ -10,9 +10,11 @@
 #include <fon/json.h>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace webcom {
@@ -44,6 +46,8 @@ struct ServicesView : View {
     Services& services;
     // guarded by services.subscriptionMutex
     std::unordered_map<size_t, Subscription> views;
+    // ids of subscriptions whose view is being constructed (guarded by services.subscriptionMutex)
+    std::unordered_set<size_t> reservedIds;
     // subscriptions of the whole connection, shared with nested "services" subscriptions
     // (guarded by services.subscriptionMutex)
     std::shared_ptr<size_t> subscriptionCount = std::make_shared<size_t>(0);
@@ -84,34 +88,43 @@ struct ServicesView : View {
     }
 
     // Failures are reported to the client with subscribeFailed(id, reason) and rethrown (to be logged).
-    // The view is constructed without holding subscriptionMutex (see Services::constructing).
+    // The view is constructed without holding subscriptionMutex (see Services::constructing); its id and its slot
+    // (towards maxSubscriptions) are reserved before, so nothing but the removal of the controller can reject it
+    // afterwards (when it already sent its first calls to the client).
     void subscribe(size_t _id, std::string _serviceName) {
         reportedFailure = nullptr;
-        auto idInUse = [&] {
-            // not reported with subscribeFailed, it would close the existing subscription on the client
-            return ClientError{"subscription id " + std::to_string(_id) + " is already in use"};
-        };
-        auto checkLimit = [&] {
-            if (*subscriptionCount >= services.maxSubscriptions) {
-                throw ClientError{"too many subscriptions"};
+        // releases the reserved id and slot (under subscriptionMutex), on success the slot moved into the subscription
+        struct Reservation {
+            ServicesView&       servicesView;
+            size_t              id;
+            std::optional<Slot> slot{};
+            ~Reservation() {
+                auto g = std::lock_guard{servicesView.services.subscriptionMutex};
+                servicesView.reservedIds.erase(id);
+                slot.reset();
             }
         };
         auto construction = std::unique_ptr<Services::Construction>{};
+        auto reservation  = std::optional<Reservation>{};
         {
             auto g = std::lock_guard{services.subscriptionMutex};
-            if (views.contains(_id)) {
-                throw idInUse();
+            if (views.contains(_id) or reservedIds.contains(_id)) {
+                // not reported with subscribeFailed, it would close the existing subscription on the client
+                throw ClientError{"subscription id " + std::to_string(_id) + " is already in use"};
             }
             try {
-                checkLimit();
+                if (*subscriptionCount >= services.maxSubscriptions) {
+                    throw ClientError{"too many subscriptions"};
+                }
                 construction = std::make_unique<Services::Construction>(services, &services.findController(_serviceName));
             } catch (std::exception const& e) {
                 reportFailure("subscribeFailed", _id, e);
                 throw;
             }
+            reservedIds.insert(_id);
+            reservation.emplace(*this, _id, Slot{subscriptionCount});
         }
         auto controller = construction->controller;
-        auto report = true;
         try {
             auto view = controller->makeView([this, _id](Json::Value _node) {
                 callBack("msgToClient", _id, _node);
@@ -121,21 +134,13 @@ struct ServicesView : View {
                 static_cast<ServicesView&>(*view).subscriptionCount = subscriptionCount;
             }
             auto g = std::lock_guard{services.subscriptionMutex};
-            // checked again, things may have changed meanwhile (on another thread)
-            if (views.contains(_id)) {
-                report = false;
-                throw idInUse();
-            }
-            checkLimit();
             if (&services.findController(_serviceName) != controller) {
                 throw ClientError{fmt::format("unknown service \"{}\"", _serviceName)}; // removed meanwhile
             }
-            views.try_emplace(_id, controller, std::move(view), Slot{subscriptionCount});
-            // on failure the view is destroyed before 'construction' (not under subscriptionMutex)
+            views.try_emplace(_id, controller, std::move(view), std::move(*reservation->slot));
+            // on failure the view is destroyed before the reservation and 'construction' (not under subscriptionMutex)
         } catch (std::exception const& e) {
-            if (report) {
-                reportFailure("subscribeFailed", _id, e);
-            }
+            reportFailure("subscribeFailed", _id, e);
             throw;
         }
     }

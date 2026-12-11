@@ -102,6 +102,7 @@ struct ServicesView : View {
                 auto g = std::lock_guard{servicesView.services.subscriptionMutex};
                 servicesView.reservedIds.erase(id);
                 slot.reset();
+                servicesView.services.callFinished.notify_all(); // see unsubscribe
             }
         };
         auto construction = std::unique_ptr<Services::Construction>{};
@@ -147,10 +148,10 @@ struct ServicesView : View {
 
     void unsubscribe(size_t _id) {
         auto g = std::unique_lock{services.subscriptionMutex};
-        // a running call (from another thread) finishes first
+        // a running call or the construction of the view (on another thread) finishes first
         services.callFinished.wait(g, [&] {
             auto iter = views.find(_id);
-            return iter == views.end() or iter->second.calls == 0;
+            return not reservedIds.contains(_id) and (iter == views.end() or iter->second.calls == 0);
         });
         auto destroying = Services::DestroyingViews{};
         views.erase(_id);

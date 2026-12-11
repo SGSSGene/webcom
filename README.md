@@ -126,9 +126,9 @@ loop), then a slow method only delays the calls of its own connection. Views of 
 model, protect it (e.g. with a `channel::value_mutex`, as `Chat` above), also against calls from the server side
 (`callAll`, `chat->addText(...)` from another thread). `handler.log` may be called from several threads at once.
 
-`unsubscribe` and `removeController` wait for a call that is running on an affected view. A view method that removes a
-controller therefore waits for calls on that controller's views; two views that remove each other's controllers at
-the same time deadlock.
+`unsubscribe` and `removeController` wait for a call that is running on an affected view, and for an affected view
+that is still being constructed. A view method that removes a controller therefore waits for calls on that
+controller's views; two views that remove each other's controllers at the same time deadlock.
 
 ### Origin check
 

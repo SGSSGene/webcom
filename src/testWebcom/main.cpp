@@ -984,19 +984,38 @@ TEST_CASE("the id and slot of a subscription are reserved while its view is cons
     CHECK(failed[0]["action"] == "subscribeFailed");
     CHECK(failed[0]["params"]["1"] == "too many subscriptions");
 
-    gate.release();
-    constructing.join();
-    // only the one view talked to the client: its init and __ctor
-    auto actions = std::vector<std::string>{};
-    for (auto const& c : received()) {
-        CHECK(c["action"] == "msgToClient");
-        CHECK(c["params"]["0"] == Json::UInt64{0});
-        for (auto const& inner : c["params"]["1"]) {
-            actions.push_back(inner["action"].asString());
-        }
+    SECTION("unsubscribe waits for the construction") {
+        using namespace std::chrono_literals;
+        auto done = std::atomic<bool>{false};
+        auto unsubscriber = std::jthread{[&] {
+            uv->dispatchSignalFromClient(clientCall("unsubscribe", size_t{0}));
+            done = true;
+        }};
+        std::this_thread::sleep_for(50ms);
+        CHECK_FALSE(done);
+        gate.release();
+        unsubscriber.join();
+        constructing.join();
+        CHECK(done);
+        received();
+        // the subscription is gone, not added after the unsubscribe
+        CHECK_THROWS_AS(uv->dispatchSignalFromClient(clientCall("msgFromClient", size_t{0}, clientCall("x"))),
+                        webcom::ClientError);
+        CHECK(received()[0]["params"]["1"] == "unknown subscription 0");
     }
-    CHECK(actions == std::vector<std::string>{"init", "__ctor"});
-
+    SECTION("only the one view talks to the client") {
+        gate.release();
+        constructing.join();
+        auto actions = std::vector<std::string>{};
+        for (auto const& c : received()) {
+            CHECK(c["action"] == "msgToClient");
+            CHECK(c["params"]["0"] == Json::UInt64{0});
+            for (auto const& inner : c["params"]["1"]) {
+                actions.push_back(inner["action"].asString());
+            }
+        }
+        CHECK(actions == std::vector<std::string>{"init", "__ctor"});
+    }
     uv.reset();
     services.removeController("slow");
 }

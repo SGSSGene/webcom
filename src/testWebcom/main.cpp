@@ -1374,8 +1374,10 @@ TEST_CASE("websocket connections are handled concurrently with several IO thread
     b.sendText(R"({"action": "ping", "params": {}})");
     CHECK(b.waitForText(R"("action":"pong")"));
 
-    auto release = std::jthread{[&] {
+    auto released = std::atomic<bool>{false};
+    auto release  = std::jthread{[&] {
         std::this_thread::sleep_for(100ms);
+        released = true;
         gate.release();
     }};
     SECTION("a connection closed during a running message is destroyed after it") {
@@ -1388,9 +1390,8 @@ TEST_CASE("websocket connections are handled concurrently with several IO thread
         release.join(); // the view is destroyed once 'block' returned
     }
     SECTION("destroying CndlServices waits for running messages") {
-        auto start = std::chrono::steady_clock::now();
         services.reset(); // closes the connections, destroys their views once 'block' returned
-        CHECK(std::chrono::steady_clock::now() - start >= 50ms);
+        CHECK(released);  // so it can only return after the release (independent of timing)
         release.join();
     }
     for (auto& w : workers) {

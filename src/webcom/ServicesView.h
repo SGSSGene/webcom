@@ -243,10 +243,12 @@ inline void Services::removeController(std::string_view _key) {
     // Running calls (on other threads) finish first. The subscriptions stay in their ServicesView meanwhile:
     // a ServicesView destroyed in the meantime destroys them itself, a view never outlives the ServicesView it sends to.
     // Views being constructed (without subscriptionMutex) are done first as well.
+    // Only the subscriptions marked 'closing' are closed: the controller may be registered again meanwhile (the wait
+    // releases subscriptionMutex), subscriptions made after that stay open.
     callFinished.wait(g, [&] {
         return not constructing.contains(controller) and std::ranges::none_of(servicesViews, [&](auto* _servicesView) {
             return std::ranges::any_of(_servicesView->views, [&](auto const& _entry) {
-                return _entry.second.controller == controller and _entry.second.calls > 0;
+                return _entry.second.controller == controller and _entry.second.closing and _entry.second.calls > 0;
             });
         });
     });
@@ -254,7 +256,7 @@ inline void Services::removeController(std::string_view _key) {
     auto closed = std::vector<std::unique_ptr<webcom::View>>{};
     for (auto* servicesView : servicesViews) {
         std::erase_if(servicesView->views, [&](auto& _entry) {
-            if (_entry.second.controller != controller) {
+            if (_entry.second.controller != controller or not _entry.second.closing) {
                 return false;
             }
             closed.push_back(std::move(_entry.second.view));

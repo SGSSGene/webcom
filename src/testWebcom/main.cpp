@@ -1020,6 +1020,63 @@ TEST_CASE("the id and slot of a subscription are reserved while its view is cons
     services.removeController("slow");
 }
 
+TEST_CASE("removeController keeps subscriptions made after the controller was registered again", "[webcom][services][threads]") {
+    using namespace std::chrono_literals;
+    auto services = webcom::Services{};
+    auto gate     = Gate{};
+    auto blocking = webcom::Controller<Blocking>{Blocking{&gate}};
+    services.registerController("blocking", blocking);
+    auto call = [](size_t _id, Json::Value _call) { return clientCall("msgFromClient", _id, std::move(_call)); };
+
+    auto mutex    = std::mutex{};
+    auto received = std::vector<Json::Value>{};
+    auto a = services.subscribe("services", [&](Json::Value _msg) {
+        auto g = std::lock_guard{mutex};
+        for (auto const& c : _msg) {
+            received.push_back(c);
+        }
+    });
+    a->dispatchSignalFromClient(subscribeMsg(0, "blocking"));
+
+    // the removal waits for the call on subscription 0
+    auto blocked = std::jthread{[&] { a->dispatchSignalFromClient(call(0, clientCall("block"))); }};
+    gate.waitEntered();
+    auto removed = std::atomic<bool>{false};
+    auto remover = std::jthread{[&] { services.removeController("blocking"); removed = true; }};
+    while (true) { // until the removal marked subscription 0 as closed
+        auto g = std::lock_guard{mutex};
+        if (std::ranges::any_of(received, [](auto const& c) { return c["action"] == "unsubscribed"; })) {
+            break;
+        }
+        std::this_thread::sleep_for(1ms);
+    }
+    CHECK_FALSE(removed);
+
+    // registered again meanwhile, a new subscription onto it
+    services.registerController("blocking", blocking);
+    a->dispatchSignalFromClient(subscribeMsg(1, "blocking"));
+    gate.release();
+    remover.join();
+    blocked.join();
+
+    // subscription 1 is still open, only subscription 0 was closed
+    CHECK_NOTHROW(a->dispatchSignalFromClient(call(1, clientCall("noop"))));
+    {
+        auto g = std::lock_guard{mutex};
+        auto closed = std::vector<Json::Value>{};
+        for (auto const& c : received) {
+            if (c["action"] == "unsubscribed") {
+                closed.push_back(c["params"]["0"]);
+            }
+        }
+        REQUIRE(closed.size() == 1);
+        CHECK(closed[0] == Json::UInt64{0});
+    }
+
+    a.reset();
+    services.removeController("blocking");
+}
+
 TEST_CASE("removeController races with client calls", "[webcom][services][threads]") {
     auto services = webcom::Services{};
     auto received = std::atomic<size_t>{0};

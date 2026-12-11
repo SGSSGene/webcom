@@ -244,7 +244,11 @@ struct WebSocketHandler : cndl::WebsocketHandler, std::enable_shared_from_this<W
         if (not userData) {
             return; // closed meanwhile
         }
-        if (std::holds_alternative<std::string_view>(msg)) {
+        if (not std::holds_alternative<std::string_view>(msg)) {
+            // the protocol is JSON text only
+            logLine("dropped binary message");
+            userData->callBack("error", std::string{"invalid message"});
+        } else {
             auto const& message = std::get<std::string_view>(msg);
             ServicesView::reportedFailure = nullptr;
             try {

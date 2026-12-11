@@ -204,9 +204,9 @@ A connection may have at most `maxSubscriptions` (default 1000) subscriptions. T
 subscribed view sends as `msgToClient(id, [calls...])`, and tells the client with `unsubscribed(id)` when it closes a
 subscription itself (`removeController`). A failed `subscribe` is answered with `subscribeFailed(id, reason)` (the
 subscription does not exist), a failed `msgFromClient` with `callFailed(id, reason)`, any other dropped message
-(invalid JSON, unknown action, wrong parameters) with `error(reason)`. The reason is the message of a
-`webcom::ClientError` (thrown by webcom for invalid requests, view methods may throw it as well), other exceptions are
-reported as `"internal error"`. Every new view first sends the calls of its constructor (e.g. `init`) and then
+(invalid JSON, a binary message, unknown action, wrong parameters) with `error(reason)`. The reason is the message of
+a `webcom::ClientError` (thrown by webcom for invalid requests, view methods may throw it as well), other exceptions
+are reported as `"internal error"`. Every new view first sends the calls of its constructor (e.g. `init`) and then
 `__ctor(names)`, the sorted list of methods it accepts.
 
 ## License

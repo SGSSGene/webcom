@@ -1306,6 +1306,7 @@ TEST_CASE("websocket layer", "[webcom][cndl]") {
                          R"({"action": "msgFromClient", "params": {"0": 5, "1": {"action": "addText", "params": {"0": "x"}}}})"}) {
             client.sendText(msg);
         }
+        client.sendFrame(0x2, R"({"action": "ping", "params": {}})"); // binary
         // each one is answered once: with error(reason), or callFailed for the subscription it names
         client.sendText(R"({"action": "ping", "params": {}})");
         auto answers = std::vector<std::string>{};
@@ -1321,6 +1322,7 @@ TEST_CASE("websocket layer", "[webcom][cndl]") {
             R"([{"action":"error","params":{"0":"client called invalid function"}}])",
             R"([{"action":"error","params":{"0":"invalid parameter"}}])",
             R"([{"action":"callFailed","params":{"0":5,"1":"unknown subscription 5"}}])",
+            R"([{"action":"error","params":{"0":"invalid message"}}])",
         });
         client.sendText(R"({"action": "subscribe", "params": {"0": 0, "1": "chat"}})");
         CHECK(client.waitForText(R"("action":"init")"));
@@ -1333,6 +1335,7 @@ TEST_CASE("websocket layer", "[webcom][cndl]") {
         CHECK(client.waitForText(R"("action":"pong")"));
         CHECK(logged(R"(dropped message "not json")"));
         CHECK(logged(R"(dropped message "evil\x0a\x1b[31mline")"));
+        CHECK(logged("dropped binary message"));
     }
 
     SECTION("connections that do not answer pings are closed") {

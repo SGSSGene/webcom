@@ -22,6 +22,7 @@ using webcom::detail::toJsonString;
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <array>
 #include <atomic>
 #include <csignal>
 #include <cstdio>
@@ -1262,6 +1263,73 @@ TEST_CASE("shutting down with open connections", "[webcom][cndl]") {
         return false;
     });
     CHECK(ok);
+}
+
+TEST_CASE("websocket connections are handled concurrently with several IO threads", "[webcom][cndl][threads]") {
+    using namespace std::chrono_literals;
+    auto epoll  = simplyfile::Epoll{};
+    auto server = cndl::Server{epoll};
+    auto port   = freePort();
+    for (auto const& host : simplyfile::getHosts("127.0.0.1", std::to_string(port))) {
+        server.listen(host);
+    }
+    auto gate     = Gate{};
+    auto blocking = webcom::Controller<Blocking>{Blocking{&gate}};
+    auto services = std::optional<webcom::CndlServices>{std::in_place, server, "/ws"};
+    services->handler.log = {};
+    services->registerController("blocking", blocking);
+    auto openConnections = [&] {
+        auto g = std::lock_guard{services->handler.mutex};
+        return services->handler.cndlUserData.size();
+    };
+
+    // two IO threads, stopped (and joined) before anything else is destroyed
+    auto worker = [&](std::stop_token _stop) {
+        while (not _stop.stop_requested()) {
+            epoll.work(1, 20);
+        }
+    };
+    auto workers = std::array{std::jthread{worker}, std::jthread{worker}};
+
+    auto a = std::optional<WsClient>{std::in_place, port, std::nullopt};
+    auto b = WsClient{port, std::nullopt};
+    REQUIRE(a->waitForText("__ctor"));
+    REQUIRE(b.waitForText("__ctor"));
+    a->sendText(R"({"action": "subscribe", "params": {"0": 0, "1": "blocking"}})");
+    REQUIRE(a->waitForText("msgToClient"));
+    a->sendText(R"({"action": "msgFromClient", "params": {"0": 0, "1": {"action": "block", "params": {}}}})");
+    gate.waitEntered();
+
+    // the other connection is served meanwhile (by the other IO thread)
+    b.sendText(R"({"action": "ping", "params": {}})");
+    CHECK(b.waitForText(R"("action":"pong")"));
+
+    auto release = std::jthread{[&] {
+        std::this_thread::sleep_for(100ms);
+        gate.release();
+    }};
+    SECTION("a connection closed during a running message is destroyed after it") {
+        a.reset();
+        auto deadline = std::chrono::steady_clock::now() + 2s;
+        while (openConnections() > 1 and std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::sleep_for(10ms);
+        }
+        CHECK(openConnections() == 1);
+        release.join(); // the view is destroyed once 'block' returned
+    }
+    SECTION("destroying CndlServices waits for running messages") {
+        auto start = std::chrono::steady_clock::now();
+        services.reset(); // closes the connections, destroys their views once 'block' returned
+        CHECK(std::chrono::steady_clock::now() - start >= 50ms);
+        release.join();
+    }
+    for (auto& w : workers) {
+        w.request_stop();
+        w.join();
+    }
+    if (services) {
+        services->removeController("blocking");
+    }
 }
 
 TEST_CASE("only listed hosts are accepted", "[webcom][cndl]") {

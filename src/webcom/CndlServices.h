@@ -100,6 +100,8 @@ struct WebSocketHandler : cndl::WebsocketHandler, std::enable_shared_from_this<W
 
     // websocket pings detect dead connections: a connection that does not answer a ping
     // within pingTimeout is closed (browsers answer automatically); an interval of 0 disables it.
+    // The timeout is extended as long as the peer keeps taking output (the pong waits behind it, e.g. a large
+    // message), it is not a hard limit.
     // The timeout has to be shorter than the interval, cndl restarts it with every ping
     // (it is capped to half the interval).
     std::chrono::milliseconds pingInterval{10'000};

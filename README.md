@@ -152,7 +152,9 @@ Set it to an empty function to disable logging.
 
 Every connection is pinged (websocket ping) every `cndlServices.handler.pingInterval` (default 10 s). A connection
 that does not answer within `cndlServices.handler.pingTimeout` (default 5 s, capped to half the interval) is closed
-and its views are destroyed. Browsers answer pings automatically. A `pingInterval` of `0` disables this.
+and its views are destroyed. The timeout is extended as long as the browser keeps taking the data sent to it (the
+answer waits behind it, e.g. a large message), so it is not a hard limit. Browsers answer pings automatically. A
+`pingInterval` of `0` disables this.
 
 ## Browser side
 
